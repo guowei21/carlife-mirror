@@ -35,10 +35,21 @@ else
 fi
 
 set_perm_recursive "$MODPATH" 0 0 0755 0644
+# The embedded APK rides along as a privileged system app via magic mount: must be root:root 0644,
+# directory 0755, exactly like a real /system/priv-app entry.
+set_perm_recursive "$MODPATH/system" 0 0 0755 0644
+set_perm "$MODPATH/system/priv-app/CarLifeMirror/CarLifeMirror.apk" 0 0 0644
+set_perm "$MODPATH/system/etc/permissions/privapp-permissions-CarLifeMirror.xml" 0 0 0644
 set_perm "$MODPATH/common.sh" 0 0 0755
 set_perm "$MODPATH/post-fs-data.sh" 0 0 0755
 set_perm "$MODPATH/service.sh" 0 0 0755
 set_perm "$MODPATH/action.sh" 0 0 0755
 set_perm "$MODPATH/uninstall.sh" 0 0 0755
+
+if [ -f "$MODPATH/system/priv-app/CarLifeMirror/CarLifeMirror.apk" ]; then
+  ui_print "- Embedded APK will appear as a privileged system app after reboot"
+else
+  ui_print "! No embedded APK in this module build; install the APK manually"
+fi
 
 ui_print "- Done. Reboot to start the watchdog."

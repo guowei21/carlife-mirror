@@ -15,8 +15,9 @@ watchdog_loop() {
     sleep 2
   done
 
-  # Wait for credential-encrypted storage (BFU -> AFU). A freshly installed app has no
-  # shared_prefs directory yet, so this must be bounded instead of an endless loop.
+  # Wait for credential-encrypted storage (BFU -> AFU) AND for PackageManager to have scanned the
+  # embedded privileged app into /system/priv-app. Both can lag behind boot_completed; both waits are
+  # bounded so a broken boot never leaves an immortal shell.
   j=0
   while [ "$j" -lt 200 ]; do
     [ -f "$MODDIR/disable" ] || [ -f "$MODDIR/remove" ] && exit 0
@@ -29,7 +30,7 @@ watchdog_loop() {
     sleep 3
   done
   if [ "$j" -ge 200 ]; then
-    log_msg "user storage not unlocked after ~10 min, giving up"
+    log_msg "user storage or package scan not ready after ~10 min, giving up (pkg=$(find_pkg || true))"
     exit 0
   fi
 
