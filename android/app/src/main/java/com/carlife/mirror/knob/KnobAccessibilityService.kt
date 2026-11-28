@@ -235,7 +235,7 @@ class KnobAccessibilityService : AccessibilityService() {
                 color = Color.TRANSPARENT
                 style = android.graphics.Paint.Style.STROKE
                 strokeWidth = 6f
-                strokeColor = Color.parseColor("#FF7FD1AE")
+                setStrokeColor(Color.parseColor("#FF7FD1AE"))
             }
         }
         return View(this).apply { background = drawable }
