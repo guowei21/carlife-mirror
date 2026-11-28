@@ -1,0 +1,6 @@
+id=carlife_mirror_keepalive
+name=CarLife Mirror Auto-Activate & Keepalive
+version=v1.0.0
+versionCode=100
+author=guowei21
+description=Boot auto-activation of the root mirror host, Doze/AppOps/standby whitelist, OOM/freezer protection and stay-awake for the head-unit-only build of CarLife Mirror.

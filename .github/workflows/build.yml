@@ -1,0 +1,111 @@
+name: Build CarLife Mirror
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      variant:
+        description: "Build variant"
+        required: true
+        default: "both"
+        type: choice
+        options: [debug, release-unsigned, both]
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK (API 35)
+        run: |
+          set -euo pipefail
+          SDK="$ANDROID_HOME"
+          mkdir -p "$SDK/cmdline-tools"
+          cd "$RUNNER_TEMP"
+          curl -fL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o cmdline-tools.zip
+          unzip -q -o cmdline-tools.zip -d "$SDK/cmdline-tools"
+          rm -rf "$SDK/cmdline-tools/latest"
+          mv "$SDK/cmdline-tools/cmdline-tools" "$SDK/cmdline-tools/latest"
+          export ANDROID_SDK_ROOT="$SDK"
+          sdkm="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          { yes 2>/dev/null || true; } | "$sdkm" --licenses >/dev/null 2>&1 || true
+          { yes 2>/dev/null || true; } | "$sdkm" --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-home-cache-cleanup: true
+
+      - name: Validate module scripts
+        run: |
+          set -euo pipefail
+          for f in ksu-module/*.sh; do
+            sed -i 's/\r$//' "$f"
+            sh -n "$f"
+            echo "sh -n OK: $f"
+          done
+          sed -i 's/\r$//' ksu-module/module.prop
+
+      - name: Unit tests & APK
+        working-directory: android
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
+          VARIANT="${{ inputs.variant || 'both' }}"
+          if [ "$VARIANT" = "debug" ] || [ "$VARIANT" = "both" ]; then
+            ./gradlew :app:assembleDebug --no-daemon --stacktrace
+          fi
+          if [ "$VARIANT" = "release-unsigned" ] || [ "$VARIANT" = "both" ]; then
+            ./gradlew :app:assembleRelease --no-daemon --stacktrace
+          fi
+          mkdir -p ../dist
+          find app/build/outputs/apk -name "*.apk" -exec cp -v {} ../dist/ \;
+          ls -lh ../dist
+
+      - name: Package KernelSU / Magisk / APatch module
+        run: |
+          set -euo pipefail
+          chmod 0755 ksu-module/*.sh
+          chmod 0644 ksu-module/module.prop
+          mkdir -p dist
+          (cd ksu-module && zip -r ../dist/carlife-mirror-ksu.zip .)
+          ls -lh dist
+
+      - name: Upload test reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: android/app/build/reports/tests/
+          if-no-files-found: ignore
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: carlife-mirror-apk
+          path: dist/*.apk
+          if-no-files-found: error
+
+      - name: Upload KSU module artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: carlife-mirror-ksu
+          path: dist/carlife-mirror-ksu.zip
+          if-no-files-found: error

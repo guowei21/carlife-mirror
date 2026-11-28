@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Главный экран: заголовки -->
+    <string name="home_title_reconnecting">Восстанавливаю связь</string>
+    <string name="home_title_ok">Всё работает</string>
+    <string name="home_title_connecting">Подключаюсь</string>
+    <string name="home_title_ready">Готов к поездке</string>
+
+    <!-- Главный экран: подзаголовки -->
+    <string name="home_sub_ready">Подключите телефон к магнитоле кабелем.</string>
+
+    <!-- Главный экран: как запустить сервер ГУ (жирное - то, что нажать) -->
+
+    <!-- Главный экран: названия этапов -->
+
+    <!-- Главный экран: состояние этапов -->
+    <string name="home_stage_reconnecting">переподключаю</string>
+    <string name="home_stage_paused">на паузе</string>
+    <string name="home_stage_connecting">подключаюсь</string>
+    <string name="home_stage_wait_cable">ждём кабель</string>
+
+    <!-- Главный экран: элементы -->
+    <string name="home_settings">Настройки</string>
+
+    <!-- Уведомление -->
+    <string name="notif_video_usb">Видео · звук по USB</string>
+
+    <!-- Иллюстрации онбординга (нарисованные макеты системного UI) -->
+    <string name="mock_notif_now">Headswap · сейчас</string>
+    <string name="mock_bg_activity">Контроль активности</string>
+    <string name="mock_bg_no_limits">Нет ограничений</string>
+    <string name="mock_bg_no_limits_sub">Контроль активности не будет ограничивать работу приложений</string>
+    <string name="mock_bg_autostart">Автозапуск</string>
+    <string name="mock_bt_headunit">Магнитола</string>
+    <string name="mock_bt_connected">Подключено</string>
+    <string name="mock_loc_use">Включить геолокацию</string>
+    <string name="mock_loc_use_sub">Приложения с этим разрешением могут получать доступ к данным о вашем местоположении.</string>
+    <string name="mock_usb_question">Открыть «Headswap» для работы с USB-аксессуаром?</string>
+    <string name="mock_usb_default">Использовать по умолчанию</string>
+    <string name="mock_dev_title">Для разработчиков</string>
+    <string name="mock_dev_wifi">Отладка по Wi-Fi</string>
+    <string name="mock_dev_pair">Подключить устройство с кодом сопряжения</string>
+    <string name="mock_about_title">О телефоне</string>
+    <string name="mock_about_build">Номер сборки</string>
+    <string name="mock_about_build_sub">на Xiaomi: «Версия ОС»</string>
+    <string name="mock_cancel">Отмена</string>
+    <string name="mock_ok">ОК</string>
+
+</resources>

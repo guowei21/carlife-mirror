@@ -1,0 +1,23 @@
+# build / local
+.gradle/
+**/build/
+**/.kotlin/
+dist/
+local.properties
+*.apk
+*.aab
+*.jks
+*.keystore
+*.p12
+*.log
+!tools/logdiag_cases/*.log
+
+# IDE / OS
+.idea/
+.vscode/
+*.iml
+Thumbs.db
+desktop.ini
+.DS_Store
+captures/
+android/release/

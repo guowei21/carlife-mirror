@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Home screen in the “Own launcher” mode -->
+<resources>
+    <string name="home_desk_stage_activation">Activation</string>
+    <string name="home_desk_stage_headunit">Autoradio</string>
+    <string name="home_desk_stage_desktop">Écran d\'accueil</string>
+    <string name="home_desk_stage_video">Vidéo</string>
+    <string name="home_desk_stage_audio">Son</string>
+
+    <string name="home_desk_st_active">activée</string>
+    <string name="home_desk_st_active_root">activée (Root)</string>
+    <string name="home_desk_st_activating">en cours</string>
+    <string name="home_desk_st_failed">échec</string>
+    <string name="home_desk_st_needed">requise</string>
+    <string name="home_desk_st_needed_again">à refaire</string>
+    <string name="home_desk_st_error">erreur</string>
+
+    <string name="home_desk_title_activate">Activer Headswap</string>
+    <string name="home_desk_title_activating">Activation de Headswap</string>
+    <string name="home_desk_title_failed">Échec de l’activation</string>
+    <string name="home_desk_title_error">L\'écran d\'accueil n\'a pas démarré</string>
+
+    <string name="home_desk_sub_activate">Une activation unique via « Débogage sans fil » est nécessaire.</string>
+    <string name="home_desk_sub_activate_paired">L\'activation est perdue après un redémarrage du téléphone. Refaites-la via « Débogage sans fil » : une demi-minute.</string>
+    <string name="home_desk_sub_activate_root">Le mode Root (su) est activé. Appuyez sur « Activer » ci-dessous et autorisez su une fois.</string>
+    <string name="home_desk_sub_activating">Activation de l’accès bureau. Headswap peut redémarrer ensuite.</string>
+    <string name="home_desk_sub_activating_root">Demande Root (su) et activation de l’accès bureau. Headswap redémarrera automatiquement.</string>
+    <string name="home_desk_sub_ok">%1$s sur l\'écran de la voiture. Vous pouvez ranger le téléphone.</string>
+    <string name="home_desk_sub_starting">Démarrage de l\'écran d\'accueil.</string>
+
+    <string name="home_desk_btn_activate">Activer</string>
+    <string name="home_desk_btn_stop">Arrêter</string>
+    <string name="home_desk_sub_usb_debug">Activez le débogage USB dans les options pour les développeurs : sous Android 17, sans lui, l\'écran de la voiture s\'éteint en même temps que le téléphone.</string>
+</resources>

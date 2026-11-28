@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="action_stop">Стоп</string>
+
+    <string name="lang_title">Язык</string>
+    <string name="lang_system">Системный</string>
+</resources>

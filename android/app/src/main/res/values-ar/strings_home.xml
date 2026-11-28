@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Home screen: hero titles -->
+    <string name="home_title_reconnecting">جارٍ استعادة الاتصال</string>
+    <string name="home_title_ok">كل شيء يعمل</string>
+    <string name="home_title_connecting">جارٍ الاتصال</string>
+    <string name="home_title_ready">جاهز للرحلة</string>
+
+    <!-- Home screen: hero subtitles -->
+    <string name="home_sub_ready">وصّل الهاتف بشاشة السيارة بكابل USB.</string>
+
+    <!-- Home screen: how to start the head unit server (bold = what to tap) -->
+
+    <!-- Home screen: stage labels -->
+
+    <!-- Home screen: stage details -->
+    <string name="home_stage_reconnecting">إعادة الاتصال</string>
+    <string name="home_stage_paused">متوقف مؤقتًا</string>
+    <string name="home_stage_connecting">جارٍ الاتصال</string>
+    <string name="home_stage_wait_cable">بانتظار الكابل</string>
+
+    <!-- Home screen: widgets -->
+    <string name="home_settings">الإعدادات</string>
+
+    <!-- Notification -->
+    <string name="notif_video_usb">الفيديو · الصوت عبر USB</string>
+
+    <!-- Onboarding mock screens (drawn illustrations of system UI) -->
+    <string name="mock_notif_now">Headswap · الآن</string>
+    <string name="mock_bg_activity">توفير البطارية</string>
+    <string name="mock_bg_no_limits">بلا قيود</string>
+    <string name="mock_bg_no_limits_sub">لن يقيّد توفير البطارية عمل التطبيق في الخلفية</string>
+    <string name="mock_bg_autostart">التشغيل التلقائي</string>
+    <string name="mock_bt_headunit">شاشة السيارة</string>
+    <string name="mock_bt_connected">متصل</string>
+    <string name="mock_loc_use">استخدام الموقع</string>
+    <string name="mock_loc_use_sub">يمكن للتطبيقات التي لديها هذا الإذن الوصول إلى موقعك.</string>
+    <string name="mock_usb_question">هل تريد فتح Headswap للتعامل مع ملحق USB؟</string>
+    <string name="mock_usb_default">استخدامه افتراضيًا لملحق USB هذا</string>
+    <string name="mock_dev_title">خيارات المطوّر</string>
+    <string name="mock_dev_wifi">تصحيح الأخطاء اللاسلكي</string>
+    <string name="mock_dev_pair">إقران الجهاز برمز الإقران</string>
+    <string name="mock_about_title">حول الهاتف</string>
+    <string name="mock_about_build">رقم الإصدار</string>
+    <string name="mock_about_build_sub">في Xiaomi: «OS version»</string>
+    <string name="mock_cancel">إلغاء</string>
+    <string name="mock_ok">حسنًا</string>
+
+</resources>

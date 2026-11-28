@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Home screen: hero titles -->
+    <string name="home_title_reconnecting">Restoring connection</string>
+    <string name="home_title_ok">All working</string>
+    <string name="home_title_connecting">Connecting</string>
+    <string name="home_title_ready">Ready for the trip</string>
+
+    <!-- Home screen: hero subtitles -->
+    <string name="home_sub_ready">Connect the phone to the head unit with a USB cable.</string>
+
+    <!-- Home screen: how to start the head unit server (bold = what to tap) -->
+
+    <!-- Home screen: stage labels -->
+
+    <!-- Home screen: stage details -->
+    <string name="home_stage_reconnecting">reconnecting</string>
+    <string name="home_stage_paused">paused</string>
+    <string name="home_stage_connecting">connecting</string>
+    <string name="home_stage_wait_cable">waiting for cable</string>
+
+    <!-- Home screen: widgets -->
+    <string name="home_settings">Settings</string>
+
+    <!-- Notification -->
+    <string name="notif_video_usb">Video · audio over USB</string>
+
+    <!-- Onboarding mock screens (drawn illustrations of system UI) -->
+    <string name="mock_notif_now">Headswap · now</string>
+    <string name="mock_bg_activity">Battery saver</string>
+    <string name="mock_bg_no_limits">No restrictions</string>
+    <string name="mock_bg_no_limits_sub">Battery saver will not limit the app\'s background work</string>
+    <string name="mock_bg_autostart">Autostart</string>
+    <string name="mock_bt_title" translatable="false">Bluetooth</string>
+    <string name="mock_bt_headunit">Head unit</string>
+    <string name="mock_bt_connected">Connected</string>
+    <string name="mock_loc_use">Use location</string>
+    <string name="mock_loc_use_sub">Apps with this permission can access your location.</string>
+    <string name="mock_usb_question">Open Headswap to handle the USB accessory?</string>
+    <string name="mock_usb_default">Use by default for this USB accessory</string>
+    <string name="mock_dev_title">Developer options</string>
+    <string name="mock_dev_wifi">Wireless debugging</string>
+    <string name="mock_dev_pair">Pair device with pairing code</string>
+    <string name="mock_about_title">About phone</string>
+    <string name="mock_about_build">Build number</string>
+    <string name="mock_about_build_sub">on Xiaomi: “OS version”</string>
+    <string name="mock_cancel">Cancel</string>
+    <string name="mock_ok">OK</string>
+
+</resources>

@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Onboarding step: title, numbered list (string-array), hint, buttons; short is the name in the readiness checklist. -->
+
+    <string name="step_notif_title">Activez les notifications</string>
+    <string-array name="step_notif_list">
+        <item>Appuyez sur « Autoriser » en bas de l\'écran</item>
+        <item>Appuyez sur « Autoriser » dans la fenêtre Android « Autoriser Headswap à vous envoyer des notifications ? »</item>
+    </string-array>
+    <string name="step_notif_hint">Le volet des notifications indique l\'état de la connexion, et Android ne déchargera pas Headswap quand l\'écran est éteint.</string>
+    <string name="step_notif_hint_launcher">Le code d\'activation de Headswap se saisit directement dans la notification. Le volet des notifications indique aussi l\'état de la connexion à l\'autoradio.</string>
+    <string name="step_notif_short">Notifications</string>
+
+    <!-- Items 3-4 (autostart) are shown on Xiaomi only -->
+    <string name="step_background_title">Supprimez la limite de batterie</string>
+    <string-array name="step_background_list">
+        <item>Appuyez sur « Supprimer la limite de batterie »</item>
+        <item>Choisissez « Aucune restriction »</item>
+        <item>Revenez en arrière et appuyez sur « Démarrage automatique »</item>
+        <item>Faites défiler jusqu\'à Headswap et activez l\'interrupteur</item>
+    </string-array>
+    <string name="step_background_primary">Supprimer la limite de batterie</string>
+    <string name="step_background_extra">Démarrage automatique</string>
+    <string name="step_background_short">Fonctionnement en arrière-plan</string>
+
+    <string name="step_bluetooth_title">Activez le Bluetooth</string>
+    <string-array name="step_bluetooth_list">
+        <item>Appuyez sur « Ouvrir le Bluetooth »</item>
+        <item>Activez le Bluetooth</item>
+        <item>Connectez-vous à l\'autoradio</item>
+    </string-array>
+    <string name="step_bluetooth_hint">Nécessaire pour les appels : les appels mains libres passent par le Bluetooth de l\'autoradio.</string>
+    <string name="step_bluetooth_primary">Ouvrir le Bluetooth</string>
+    <string name="step_bluetooth_short">Bluetooth pour les appels</string>
+
+    <string name="step_location_title">Activez la localisation</string>
+    <string-array name="step_location_list">
+        <item>Appuyez sur « Ouvrir les réglages de localisation »</item>
+        <item>Activez l\'interrupteur « Utiliser la localisation »</item>
+    </string-array>
+    <string name="step_location_hint">Sans elle, les applis de navigation sur l\'écran voiture affichent « accès à la localisation requis ».</string>
+    <string name="step_location_primary">Ouvrir les réglages de localisation</string>
+    <string name="step_location_short">Localisation pour Maps</string>
+
+    <string name="step_first_title">À la première connexion</string>
+    <string-array name="step_first_list">
+        <item>Déverrouillez le téléphone et branchez le câble à l\'autoradio</item>
+        <item>Cochez « Utiliser par défaut pour cet accessoire USB »</item>
+        <item>Appuyez sur « OK »</item>
+    </string-array>
+    <string name="step_first_hint">Si l\'autoradio affiche un écran « 启动CarLife », appuyez sur ce bouton.</string>
+    <string name="step_first_primary">Compris</string>
+    <string name="step_first_short">Première connexion</string>
+
+    <string name="onb_already_done">Déjà fait</string>
+    <string name="onb_skip">Passer</string>
+    <string name="onb_allow">Autoriser</string>
+    <string name="onb_later">Plus tard</string>
+    <string name="onb_back">Retour</string>
+    <string name="onb_next">Suivant</string>
+    <string name="onb_step_progress">Étape %1$d sur %2$d</string>
+    <string name="onb_done_chip">Déjà terminé</string>
+
+    <string name="onb_checklist_title">Vérification de l\'état de préparation</string>
+    <string name="onb_all_ready">Tout est prêt pour le trajet</string>
+    <string name="onb_ready_count">Prêt : %1$d sur %2$d</string>
+    <string name="onb_checklist_hint">Appuyez sur un élément pour ouvrir son étape.</string>
+    <string name="onb_done">Terminé</string>
+    <string name="onb_status_marked">coché</string>
+    <string name="onb_status_ready">prêt</string>
+    <string name="onb_status_unmarked">non coché</string>
+    <string name="onb_status_off">non activé</string>
+    <string name="step_car_title">Quelle voiture avez-vous ?</string>
+    <string name="step_car_short">Voiture</string>
+    <string name="step_car_body">Nous renseignerons les réglages vérifiés par la communauté sur cette voiture. Les utilisateurs expérimentés peuvent passer cette étape.</string>
+
+    <!-- Mode choice and the “Own launcher” path (OnboardingMode.dc.html) -->
+    <string name="step_mode_title">Choisissez un mode</string>
+    <string name="step_mode_subtitle">Ce qu\'affiche l\'autoradio. Vous pouvez le modifier à tout moment dans les réglages.</string>
+    <string name="step_mode_primary">Suivant</string>
+    <string name="step_mode_short">Mode</string>
+    <string name="step_mode_root_title">Activer via Root (su)</string>
+    <string name="step_mode_root_sub">Ignorer le mode développeur et le débogage sans fil</string>
+
+    <string name="step_devmode_title">Activez le mode développeur</string>
+    <string-array name="step_devmode_list">
+        <item>Appuyez sur « Ouvrir les réglages », « À propos du téléphone » s\'ouvre</item>
+        <item>Appuyez 7 fois sur « Numéro de build » jusqu\'à ce que « Vous êtes maintenant développeur » s\'affiche</item>
+        <item>Si le téléphone le demande, saisissez son code PIN</item>
+    </string-array>
+    <string name="step_devmode_hint">Le mode développeur n\'est nécessaire que pour le « Débogage sans fil ». S\'il est déjà activé, appuyez sur « Déjà fait ».</string>
+    <string name="step_devmode_primary">Ouvrir les réglages</string>
+    <string name="step_devmode_short">Mode développeur</string>
+    <string name="step_devmode_root_skip">J’ai le Root — passer avec su</string>
+    <!-- Items and hint of the activation step; title, buttons and status come from PhoneActivationBlock -->
+    <string-array name="step_activate_list">
+        <item>Appuyez sur « Activer », « Options pour les développeurs » s\'ouvre (sur Xiaomi : Paramètres supplémentaires → Options pour les développeurs)</item>
+        <item>Activez le « Débogage sans fil » et appuyez sur « Associer l\'appareil avec un code d\'association »</item>
+        <item>Saisissez le code affiché dans la notification Headswap</item>
+    </string-array>
+    <string name="step_activate_hint">L\'activation est perdue après le redémarrage du téléphone. Headswap vous demandera de la refaire, cela prend une demi-minute.</string>
+    <string name="step_activate_short">Activation de Headswap</string>
+</resources>

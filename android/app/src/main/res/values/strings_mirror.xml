@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 主屏镜像方案的文案。只放新代码引用的键；旧 strings_*.xml 保留给仍在使用它们的模块。 -->
+<resources>
+    <string name="cancel">取消</string>
+    <string name="knob_service_desc">旋钮焦点框：车机旋钮/四向/OK 在主屏上移动高亮并触发点击</string>
+    <string name="mirror_notif_idle">等待车机连接</string>
+    <string name="mirror_notif_stop">停止</string>
+    <string name="mirror_ph_starting">主屏镜像：启动 root 宿主</string>
+    <string name="mirror_ph_ready">主屏镜像 %1$d×%2$d</string>
+    <string name="mirror_ph_wait_usb">主屏镜像：等待车机</string>
+    <string name="mirror_ready">主屏镜像已就绪</string>
+    <string name="mirror_err_host_lost">root 宿主已断开</string>
+    <string name="mirror_err_host_unavailable">root 宿主无法启动（需要 root 或已激活）</string>
+    <string name="mirror_err_stopped">已停止</string>
+    <string name="mirror_err_display">主屏镜像创建失败</string>
+    <string name="mirror_err_generic">镜像源异常</string>
+</resources>
