@@ -18,9 +18,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The CarLife side of the relay: it receives the encoder's input surface from the bridge core and asks the
- * root host to mirror display 0 into it.
- *
- * Compared with the previous generation's connector, there is nothing to bind, no display leases, no task
+import com.carlife.mirror.input.BridgeChAndroid
+import com.carlife.mirror.input.CarKeyRouter
+import com.carlife.mirror.knob.KnobAccessibilityService
+import com.carlife.mirror.ui.MirrorPrefs
  * polling and no child windows - one surface in, one display mirrored out, one input path back.
  */
 internal class MirrorDisplaySource(
