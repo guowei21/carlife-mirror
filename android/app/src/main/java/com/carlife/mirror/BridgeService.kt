@@ -15,6 +15,7 @@ import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import com.carlife.mirror.link.TransportCaps
+import com.carlife.mirror.ui.MainActivity
 
 /**
  * Foreground owner of one CarLife transport session.
@@ -70,7 +71,7 @@ class BridgeService : Service() {
     private fun buildNotification(): Notification {
         val open = PendingIntent.getActivity(
             this, 1,
-            Intent(this, ui.MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val b = Notification.Builder(this, CHANNEL)

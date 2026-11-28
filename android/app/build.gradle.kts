@@ -13,6 +13,8 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "1.0.0"
+        // Wireless transport (hotspot beacon, car Wi-Fi, Bluetooth auto-start) is always on in this build.
+        buildConfigField("boolean", "WIRELESS_BETA", "true")
     }
 
     buildFeatures {
