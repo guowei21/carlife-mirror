@@ -231,11 +231,12 @@ class KnobAccessibilityService : AccessibilityService() {
     private fun createOverlay(): View {
         val shape = RoundRectShape(FloatArray(8) { 24f }, null, null)
         val drawable = ShapeDrawable(shape).apply {
+            // Paint has no separate stroke colour: with style = STROKE the outline is drawn in `color`.
             paint.apply {
-                color = Color.TRANSPARENT
                 style = android.graphics.Paint.Style.STROKE
                 strokeWidth = 6f
-                setStrokeColor(Color.parseColor("#FF7FD1AE"))
+                color = Color.parseColor("#FF7FD1AE")
+                isAntiAlias = true
             }
         }
         return View(this).apply { background = drawable }
