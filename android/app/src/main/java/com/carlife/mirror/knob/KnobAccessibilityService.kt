@@ -211,7 +211,6 @@ class KnobAccessibilityService : AccessibilityService() {
 
     private fun draw(rect: KnobFocusNav.Rect) {
         lastMoveMs = SystemClock.uptimeMillis()
-        val wm = windowManager
         val v = overlay ?: createOverlay().also { overlay = it }
         val p = overlayParams ?: createParams().also { overlayParams = it }
         p.x = rect.left
