@@ -77,8 +77,8 @@ class MirrorKeepaliveService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val b = Notification.Builder(this, CHANNEL)
-            // Android 14+ throws CannotPostForegroundServiceNotificationException without a small icon.
-            .setSmallIcon(R.drawable.ic_stat_mirror)
+            // Framework glyph for the same reason as BridgeService: SystemUI loads it, not us.
+            .setSmallIcon(com.carlife.mirror.NotifIcon.framework())
             .setContentTitle(getString(R.string.app_name))
             .setContentText(text)
             .setOngoing(true)

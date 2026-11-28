@@ -191,28 +191,51 @@ class MirrorHostMain private constructor(private val args: Args) {
     private fun createVirtualDisplayMirror(out: Surface): Int {
         val dm = systemContext().getSystemService(DisplayManager::class.java)
             ?: return 1.also { lastError = "DisplayManager null" }
-        val flagAttempts = intArrayOf(
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC or DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+        // Android 14+ mirrors through WindowManager content recording: the config must both carry
+        // VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR and name the source display, and DisplayContent only
+        // engages the mirror when window-manager mirroring is enabled. Try the strict combination
+        // first, then the legacy flag-only ones, and keep whichever the ROM accepts.
+        val attempts = listOf(
+            Triple(DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, true, true),
+            Triple(DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, false, true),
+            Triple(
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC or DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                true,
+                true,
+            ),
+            Triple(DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, false, false),
         )
-        for (flags in flagAttempts) {
+        for ((flags, wmMirroring, idToMirror) in attempts) {
+            val tag = "flags=0x${Integer.toHexString(flags)} wmMirror=$wmMirroring idToMirror=$idToMirror"
             try {
                 val builder = VirtualDisplayConfig.Builder("carlife-mirror", frameW, frameH, frameDensity)
                     .setSurface(out)
                     .setFlags(flags)
-                runCatching {
-                    builder.javaClass.getMethod("setDisplayIdToMirror", Int::class.javaPrimitiveType)
-                        .invoke(builder, Display.DEFAULT_DISPLAY)
+                if (idToMirror) {
+                    runCatching {
+                        builder.javaClass.getMethod("setDisplayIdToMirror", Int::class.javaPrimitiveType)
+                            .invoke(builder, Display.DEFAULT_DISPLAY)
+                    }.onFailure { note("setDisplayIdToMirror rejected: ${describe(it)}") }
+                }
+                if (wmMirroring) {
+                    runCatching {
+                        builder.javaClass.getMethod(
+                            "setWindowManagerMirroringEnabled",
+                            Boolean::class.javaPrimitiveType,
+                        ).invoke(builder, true)
+                    }.onFailure { note("setWindowManagerMirroringEnabled rejected: ${describe(it)}") }
                 }
                 val vd = dm.createVirtualDisplay(builder.build())
                 if (vd != null) {
                     virtualDisplay = vd
-                    mirrorMode = "vd:${vd.display.displayId}:0x${Integer.toHexString(flags)}"
+                    mirrorMode = "vd:${vd.display.displayId}($tag)"
                     lastError = ""
+                    note("virtual display created id=${vd.display.displayId} $tag")
                     return 0
                 }
+                note("createVirtualDisplay returned null for $tag")
             } catch (e: Throwable) {
-                lastError = "vd(0x${Integer.toHexString(flags)}):${describe(e)}"
+                lastError = "vd($tag):${describe(e)}"
                 note(lastError)
             }
         }
