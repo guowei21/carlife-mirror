@@ -68,7 +68,17 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         main.post(refresh)
+        // The PC tool attaches while this activity is already up (manifest filter on
+        // USB_ACCESSORY_ATTACHED); the system never grants permission on its own, so ask here too.
+        maybeRequestUsbPermission()
         probeRootAsync()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        // Launched from the accessory filter: the accessory is attached right now, consent is the next step.
+        maybeRequestUsbPermission()
     }
 
     override fun onPause() {
@@ -321,15 +331,41 @@ class MainActivity : Activity() {
             BridgeService.start(this)
             return
         }
+        requestUsbPermission(usb, acc)
+    }
+
+    /**
+     * Called whenever the activity comes to the foreground or is launched by the accessory filter.
+     * Shows the consent dialog exactly once per attached accessory; after consent the relay starts
+     * by itself so the head unit never waits for the user to press anything.
+     */
+    private fun maybeRequestUsbPermission() {
+        val usb = getSystemService(UsbManager::class.java) ?: return
+        val acc = usb.accessoryList.orEmpty().firstOrNull() ?: return
+        if (usb.hasPermission(acc)) {
+            // Already trusted: no dialog, just run. Covers the case where the service was not up yet.
+            if (!BridgeService.alive) BridgeService.start(this)
+            return
+        }
+        requestUsbPermission(usb, acc)
+    }
+
+    private fun requestUsbPermission(usb: UsbManager, acc: android.hardware.usb.UsbAccessory) {
+        if (usbPermissionAsked == acc) return
+        usbPermissionAsked = acc
         val intent = PendingIntent.getBroadcast(
             this, 0,
             Intent(ACTION_USB_PERMISSION).setPackage(packageName),
             PendingIntent.FLAG_MUTABLE,
         )
         runCatching { usb.requestPermission(acc, intent) }
+            .onSuccess { AppLog.i("USB permission requested for ${acc.model}") }
             .onFailure { AppLog.i("USB requestPermission failed: ${it.javaClass.simpleName}") }
         CarLifeStateWire.status = "等待 USB 授权…"
     }
+
+    /** One dialog per accessory object; a re-attach produces a new object and may ask again. */
+    private var usbPermissionAsked: android.hardware.usb.UsbAccessory? = null
 
     /** Capture the panel size once, before any `wm size` override exists. */
     private fun captureNaturalPanel() {
