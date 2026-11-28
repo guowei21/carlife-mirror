@@ -372,4 +372,3 @@ class MainActivity : Activity() {
         private const val ACTION_USB_PERMISSION = "com.carlife.mirror.USB_PERMISSION"
     }
 }
-}
