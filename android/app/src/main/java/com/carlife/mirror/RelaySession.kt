@@ -2,6 +2,8 @@ package com.carlife.mirror
 
 import android.content.Context
 import android.hardware.usb.UsbManager
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
 import android.os.SystemClock
@@ -9,6 +11,10 @@ import com.carlife.mirror.aa.AaBridgeCore
 import com.carlife.mirror.aa.CallStateSource
 import com.carlife.mirror.aa.DesktopResolution
 import com.carlife.mirror.aa.DesktopVideoSelection
+import com.carlife.mirror.audio.DesktopAudioCapture
+import com.carlife.mirror.audio.DesktopMediaMeta
+import com.carlife.mirror.audio.DesktopMusicPlayback
+import com.carlife.mirror.audio.DesktopAudioState
 import com.carlife.mirror.link.StreamTransport
 import com.carlife.mirror.link.TransportCaps
 import com.carlife.mirror.mirror.MirrorDisplaySource
@@ -21,21 +27,23 @@ import java.util.concurrent.atomic.AtomicBoolean
 /**
  * Owns one end-to-end relay: USB accessory -> CarLife transport -> bridge core -> mirror source.
  *
- * This is the piece the previous generation spread over a 1400-line service with delegated-display
- * leasing, child windows and task polling. Here the chain is short on purpose:
- *
  * ```
  * UsbManager.openAccessory()  -> StreamTransport(caps=USB_AOA)
  * AaBridgeCore                -> H264 encoder input surface
  * MirrorDisplaySource         -> root host mirrors display 0 into that surface
  * CarLifeSession              -> protocol, audio, media metadata
+ * DesktopAudioCapture         -> AudioPolicy loopback -> CarLife MEDIA/TTS channels
+ * DesktopMediaMeta            -> track / artist / progress -> head unit display
+ * DesktopMusicPlayback        -> pause on detach, resume on attach
  * ```
  *
- * All blocking work happens on the caller's thread; [BridgeService] only reaches this from a worker.
+ * Threading: [start] and [stop] run on the caller's worker, but the three audio objects insist on the main
+ * looper, so every call into them is posted to [main]. Nothing in this class blocks the main thread.
  */
 internal class RelaySession(private val context: Context) {
 
     private val app = context.applicationContext ?: context
+    private val main = Handler(Looper.getMainLooper())
     private val running = AtomicBoolean()
 
     private var accessory: ParcelFileDescriptor? = null
@@ -43,10 +51,11 @@ internal class RelaySession(private val context: Context) {
     private var core: AaBridgeCore? = null
     private var source: MirrorDisplaySource? = null
     private var session: CarLifeSession? = null
+    private var audio: DesktopAudioCapture? = null
 
     val active: Boolean get() = running.get()
 
-    /** Open the accessory and start the protocol session. Blocking. */
+    /** Open the accessory and start the protocol session. Blocking; call from a worker. */
     fun start(): Boolean {
         if (!running.compareAndSet(false, true)) return true
 
@@ -86,7 +95,10 @@ internal class RelaySession(private val context: Context) {
             transcodeEnabled = true
             mapHomeKey = true
             desktopInputEnabled = true
+            // Phone audio goes to the head unit through our own loopback capture, never through the
+            // CarLife USB-audio sink (that one is for Android Auto's own stream).
             usbAudioEnabled = false
+            navChannelProvider = { com.carlife.mirror.aa.NavChannel.TTS }
         }
         core = bridgeCore
 
@@ -113,6 +125,24 @@ internal class RelaySession(private val context: Context) {
         // Surface source first: the core must know where to send the encoder surface before the head unit
         // finishes its handshake, otherwise the first INIT would land on a core with no listener.
         displaySource.start()
+
+        // Audio, media metadata and resume policy all live on the main looper.
+        main.post {
+            if (!running.get()) return@post
+            runCatching {
+                val capture = DesktopAudioCapture(app)
+                audio = capture
+                // USB-like link: the capture is allowed to read the loopback mix.
+                capture.attach(bridgeCore, isUsb = true) { carLife.canCaptureDesktopAudio() }
+                DesktopMediaMeta.start(app, bridgeCore)
+                DesktopMusicPlayback.attach(
+                    app, this, carLife, captureLink = true,
+                    ready = { carLife.hasFreshDesktopVideo() },
+                    audioReady = { !MirrorPrefs(app).usbAudio || !bridgeCore.audioViaUsb || DesktopAudioState.running },
+                )
+            }.onFailure { AppLog.i("RELAY audio attach failed: ${it.javaClass.simpleName}: ${it.message}") }
+        }
+
         CarLifeStateWire.status = "连接中"
         carLife.start()
         AppLog.i("RELAY session started transport=${carLife.transportKind}")
@@ -123,6 +153,7 @@ internal class RelaySession(private val context: Context) {
     fun stop(reason: String) {
         if (!running.compareAndSet(true, false)) return
         AppLog.i("RELAY stop: $reason")
+        detachAudio()
         runCatching { session?.close(reason) }
         session = null
         runCatching { source?.stop {} }
@@ -137,10 +168,29 @@ internal class RelaySession(private val context: Context) {
         CarLifeStateWire.mirrorStatus = "已停止"
     }
 
+    /** The cable was pulled: stop capture and tell the resume policy this was a physical detach. */
+    fun onPhysicalDetach() {
+        AppLog.i("RELAY physical USB detach")
+        main.post {
+            runCatching { DesktopMusicPlayback.physicalDetach(this@RelaySession) }
+            runCatching { audio?.detach() }
+        }
+    }
+
+    private fun detachAudio() {
+        main.post {
+            runCatching { DesktopMediaMeta.stop() }
+            runCatching { DesktopMusicPlayback.serviceDestroyed(this@RelaySession, physicallyDetached = false) }
+            runCatching { audio?.close() }
+            audio = null
+        }
+    }
+
     private fun onSessionClosed(reason: String) {
         AppLog.i("RELAY CarLife session closed: $reason")
         // The transport is gone; the mirror host has nothing to draw into, so retire it too. The service
         // stays alive and waits for the next accessory attach rather than dying here.
+        detachAudio()
         runCatching { source?.stop {} }
         source = null
         CarLifeStateWire.reset()

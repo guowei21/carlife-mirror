@@ -31,7 +31,7 @@ import com.carlife.mirror.aa.VideoTranscoder
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
-import com.carlife.mirror.dex.DesktopAudioOutputLease
+import com.carlife.mirror.audio.DesktopAudioOutputLease
 import com.carlife.mirror.dex.DesktopVideoDelivery
 import java.util.concurrent.atomic.AtomicBoolean
 import com.carlife.mirror.link.CarTransport

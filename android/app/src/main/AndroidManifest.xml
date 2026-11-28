@@ -21,6 +21,14 @@
         android:usesPermissionFlags="neverForLocation" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <!-- Privileged (signature|privileged) permissions the module whitelists via privapp-permissions.
+         They must be declared here too, otherwise the whitelist has nothing to grant and the audio
+         loopback / media metadata paths only work while the instrumentation adoption is alive. -->
+    <uses-permission android:name="android.permission.CAPTURE_AUDIO_OUTPUT" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_ROUTING" />
+    <uses-permission android:name="android.permission.MEDIA_CONTENT_CONTROL" />
+    <uses-permission android:name="android.permission.INJECT_EVENTS" />
+    <uses-permission android:name="android.permission.INTERACT_ACROSS_USERS_FULL" />
 
     <!-- Declared by us so the Car App host validator accepts this app without Android Auto installed. -->
     <permission

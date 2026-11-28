@@ -51,9 +51,15 @@ class MirrorPrefs(context: Context) {
         set(v) = sp.edit().putBoolean("double_home_hu", v).apply()
 
     /** Two-finger vertical swipe at the right edge changes media volume. */
+    /** Two-finger vertical swipe at the right edge changes media volume. */
     var volumeSwipe: Boolean
         get() = sp.getBoolean("volume_swipe", false)
         set(v) = sp.edit().putBoolean("volume_swipe", v).apply()
+
+    /** Phone audio goes to the head unit through the loopback capture. Same key the audio layer reads. */
+    var usbAudio: Boolean
+        get() = sp.getBoolean("usb_audio", true)
+        set(v) = sp.edit().putBoolean("usb_audio", v).apply()
 
     /** Package launched by the head unit's NAVI key. */
     var naviPackage: String?

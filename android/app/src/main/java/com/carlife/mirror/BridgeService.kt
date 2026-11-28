@@ -31,6 +31,9 @@ class BridgeService : Service() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action == UsbManager.ACTION_USB_ACCESSORY_DETACHED) {
                 AppLog.i("USB_ACCESSORY_DETACHED")
+                // A real cable pull: tell the resume policy so the player is paused once, not on every retry,
+                // and release the capture. The session itself closes via its own transport EOF.
+                relay?.onPhysicalDetach()
                 releaseWakeLock()
             }
         }
