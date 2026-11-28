@@ -19,6 +19,7 @@ import com.carlife.mirror.link.StreamTransport
 import com.carlife.mirror.link.TransportCaps
 import com.carlife.mirror.mirror.MirrorDisplaySource
 import com.carlife.mirror.mirror.MirrorLauncher
+import com.carlife.mirror.ui.MirrorPrefs
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
