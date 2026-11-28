@@ -100,6 +100,8 @@ class BridgeService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val b = Notification.Builder(this, CHANNEL)
+            // Android 14+ throws CannotPostForegroundServiceNotificationException without a small icon.
+            .setSmallIcon(R.drawable.ic_stat_mirror)
             .setContentTitle(getString(R.string.app_name))
             .setContentText(CarLifeStateWire.status)
             .setOngoing(true)
