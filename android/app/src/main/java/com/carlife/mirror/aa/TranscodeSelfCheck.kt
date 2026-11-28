@@ -23,17 +23,17 @@ import java.util.concurrent.atomic.AtomicLong
  *
  * Запуск (лог в AppLog, `adb logcat -s Headswap` или файл лога приложения; ищи `transcode_test`):
  * ```
- * adb shell am start -n com.yegorkapomidorka.headswap/.MainActivity --es cmd transcode_test
+ * adb shell am start -n com.carlife.mirror/.MainActivity --es cmd transcode_test
  * # медленный слив в ГУ / занятый монитор моста: onEncoderFrame спит 20 мс (петля энкодер -> GL -> декодер -> вход).
  * # Ждём: нет остановки, кадры выхода идут (реже), есть потери и запросы IDR
- * adb shell am start -n com.yegorkapomidorka.headswap/.MainActivity --es cmd transcode_test --es opts "slowout=20"
- * adb shell am start -n com.yegorkapomidorka.headswap/.MainActivity --es cmd transcode_test --es opts "slowout=80"
+ * adb shell am start -n com.carlife.mirror/.MainActivity --es cmd transcode_test --es opts "slowout=20"
+ * adb shell am start -n com.carlife.mirror/.MainActivity --es cmd transcode_test --es opts "slowout=80"
  * # resetDecoder() с другой нити раз в 700 мс (как START после PAUSE). Ждём: декодер пересоздаётся на следующем IDR, выход возобновляется
- * adb shell am start -n com.yegorkapomidorka.headswap/.MainActivity --es cmd transcode_test --es opts "resetevery=700"
+ * adb shell am start -n com.carlife.mirror/.MainActivity --es cmd transcode_test --es opts "resetevery=700"
  * # пачки: 10 кадров без задержки, пауза 330 мс (переполнение очереди кормления). Ждём: потери и восстановление по IDR, без зависания
- * adb shell am start -n com.yegorkapomidorka.headswap/.MainActivity --es cmd transcode_test --es opts "burst"
+ * adb shell am start -n com.carlife.mirror/.MainActivity --es cmd transcode_test --es opts "burst"
  * # всё вместе
- * adb shell am start -n com.yegorkapomidorka.headswap/.MainActivity --es cmd transcode_test --es opts "slowout=30 resetevery=900 burst"
+ * adb shell am start -n com.carlife.mirror/.MainActivity --es cmd transcode_test --es opts "slowout=30 resetevery=900 burst"
  * ```
  * Сторожок: выход энкодера молчит > 3 с вне запланированной паузы -> `!!!!!! выход энкодера молчит N с`.
  * В конце ИТОГ2 и проверка нитей `aa-trans-*` / `aa-gl-relay` через 2 с после stop().
