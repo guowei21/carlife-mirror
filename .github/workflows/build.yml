@@ -81,8 +81,6 @@ jobs:
 
       - name: Embed APK into the KSU module as a system privileged app
         run: |
-      - name: Embed APK into the KSU module as a system privileged app
-        run: |
           set -euo pipefail
           # A system-partition package must be signed, even on a userdebug build. Sign the release APK
           # with a throwaway key: PackageManager only requires *a* consistent signature for /system apps,
@@ -99,6 +97,9 @@ jobs:
           # package placed in system/priv-app becomes a privileged system app without any install step.
           mkdir -p ksu-module/system/priv-app/CarLifeMirror ksu-module/system/etc/permissions
           cp /tmp/cm-signed.apk ksu-module/system/priv-app/CarLifeMirror/CarLifeMirror.apk
+          cat > ksu-module/system/etc/permissions/privapp-permissions-CarLifeMirror.xml <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <permissions>
               <privapp-permissions package="com.carlife.mirror">
                   <permission name="android.permission.CAPTURE_AUDIO_OUTPUT"/>
                   <permission name="android.permission.MODIFY_AUDIO_ROUTING"/>
