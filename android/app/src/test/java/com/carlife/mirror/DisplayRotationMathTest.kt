@@ -48,8 +48,8 @@ class DisplayRotationMathTest {
             frameW / 2, frameH / 2, frameW, frameH, naturalW, naturalH, ROTATION_90,
         )
         // The centre must land near the centre of the panel in both axes.
-        assertEquals(naturalW / 2, centre.x, 2)
-        assertEquals(naturalH / 2, centre.y, 2)
+        assertEquals(naturalW / 2L, centre.x.toLong(), 2L)
+        assertEquals(naturalH / 2L, centre.y.toLong(), 2L)
     }
 
     @Test
@@ -60,8 +60,8 @@ class DisplayRotationMathTest {
             val y = fh / 3
             val panel = DisplayRotationMath.toPanel(x, y, fw, fh, naturalW, naturalH, rotation)
             val back = DisplayRotationMath.toFrame(panel.x, panel.y, fw, fh, naturalW, naturalH, rotation)
-            assertEquals("rotation=$rotation x", x, back.x, 2)
-            assertEquals("rotation=$rotation y", y, back.y, 2)
+            assertEquals("rotation=$rotation x", x.toLong(), back.x.toLong(), 2L)
+            assertEquals("rotation=$rotation y", y.toLong(), back.y.toLong(), 2L)
         }
     }
 
