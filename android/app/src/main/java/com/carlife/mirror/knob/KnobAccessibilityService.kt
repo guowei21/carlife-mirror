@@ -149,6 +149,8 @@ class KnobAccessibilityService : AccessibilityService() {
         main.removeCallbacks(hideTick)
         main.postDelayed(hideTick, 1000)
         AppLog.i("KNOB ring shown: ${targets.size} targets", false)
+    }
+
     /** AccessibilityService has no `windowManager` property (that is Activity-only); fetch it once. */
     private val wm: WindowManager by lazy { getSystemService(WindowManager::class.java) }
 
