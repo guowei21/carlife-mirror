@@ -1,15 +1,17 @@
 package com.carlife.mirror.ui
 
 import android.app.Activity
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Color
+import android.hardware.usb.UsbManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
-import android.view.Gravity
-import android.view.View
-import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -25,9 +27,9 @@ import com.carlife.mirror.root.RootShell
 /**
  * Four plain pages, no Compose and no material library: status, screen, wheel, diagnostics.
  *
- * Built programmatically on purpose. The relay has to be usable from a phone whose panel may already be
- * removed (screenshots over adb, head unit mirror), so the UI stays a single scrollable column of native
- * widgets with zero custom drawing.
+ * Threading rule for this file: **nothing that can block runs on the main thread.** `su` waits up to
+ * 15 s for the manager prompt, so the Root indicator reads a cached flag refreshed by a worker; the
+ * USB consent dialog is asynchronous by nature.
  */
 class MainActivity : Activity() {
 
@@ -37,6 +39,11 @@ class MainActivity : Activity() {
     private lateinit var statusText: TextView
 
     private var page = 0
+
+    /** Probed once per resume on a worker; `RootShell.available()` blocks and must never run here. */
+    @Volatile
+    private var rootAvailable = false
+        set(value) { field = value; main.post { refreshStatus() } }
 
     private val refresh = object : Runnable {
         override fun run() {
@@ -52,16 +59,25 @@ class MainActivity : Activity() {
         captureNaturalPanel()
         buildUi()
         present(0)
+        runCatching {
+            registerReceiver(usbPermissionReceiver, IntentFilter(ACTION_USB_PERMISSION), Context.RECEIVER_NOT_EXPORTED)
+        }
     }
 
     override fun onResume() {
         super.onResume()
         main.post(refresh)
+        probeRootAsync()
     }
 
     override fun onPause() {
         main.removeCallbacks(refresh)
         super.onPause()
+    }
+
+    override fun onDestroy() {
+        runCatching { unregisterReceiver(usbPermissionReceiver) }
+        super.onDestroy()
     }
 
     // --- layout ---
@@ -119,10 +135,11 @@ class MainActivity : Activity() {
         row("镜像", { CarLifeStateWire.mirrorStatus })
         row("音频", { CarLifeStateWire.audioStatus })
         row("旋钮", { CarLifeStateWire.knobStatus })
-        row("Root", { if (RootShell.available()) "可用" else "不可用" })
+        row("USB", { usbStatus() })
+        row("Root", { if (rootAvailable) "可用" else "不可用" })
 
         section("操作")
-        button("启动中转") { BridgeService.start(this) }
+        button("启动中转") { startRelayWithUsbPermission() }
         button("停止中转") { BridgeService.stop(this) }
         button("应用 Root 基线") {
             Thread({ RootMaintainer.ensureBaselineSync(this) }, "ui-root-baseline").start()
@@ -137,6 +154,7 @@ class MainActivity : Activity() {
             prefs.noSleep = it
             Thread({ RootMaintainer.ensureBaselineSync(this) }, "ui-nosleep").start()
         }
+        toggle("手机音频送到车机", prefs.usbAudio) { prefs.usbAudio = it }
         row("面板旋转", { if (prefs.panelRotation == 3) "270°" else "90°" })
         button("切换面板旋转") {
             prefs.panelRotation = if (prefs.panelRotation == 3) 1 else 3
@@ -180,6 +198,7 @@ class MainActivity : Activity() {
         }
         content.addView(tail)
     }
+
     // --- helpers ---
 
     private fun section(title: String) {
@@ -241,11 +260,74 @@ class MainActivity : Activity() {
                     "镜像" -> CarLifeStateWire.mirrorStatus
                     "音频" -> CarLifeStateWire.audioStatus
                     "旋钮" -> CarLifeStateWire.knobStatus
+                    "USB" -> usbStatus()
+                    "Root" -> if (rootAvailable) "可用" else "不可用"
                     else -> null
                 }
                 if (value != null) v.text = "$label：$value"
             }
         }
+    }
+
+    // --- Root ---
+
+    private fun probeRootAsync() {
+        Thread({
+            rootAvailable = runCatching { RootShell.available() }.getOrDefault(false)
+        }, "ui-root-probe").apply { isDaemon = true; start() }
+    }
+
+    // --- USB accessory permission ---
+
+    private val usbPermissionReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != ACTION_USB_PERMISSION) return
+            val acc = if (android.os.Build.VERSION.SDK_INT >= 33) {
+                intent.getParcelableExtra(UsbManager.EXTRA_ACCESSORY, android.hardware.usb.UsbAccessory::class.java)
+            } else {
+                @Suppress("DEPRECATION") intent.getParcelableExtra<android.hardware.usb.UsbAccessory>(UsbManager.EXTRA_ACCESSORY)
+            }
+            val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
+            AppLog.i("USB permission result granted=$granted accessory=${acc?.model}")
+            if (granted && acc != null) {
+                BridgeService.start(this@MainActivity)
+            } else {
+                CarLifeStateWire.status = "USB 权限被拒绝"
+            }
+        }
+    }
+
+    private fun usbStatus(): String {
+        val usb = getSystemService(UsbManager::class.java) ?: return "无 USB 服务"
+        val acc = usb.accessoryList.orEmpty().firstOrNull() ?: return "未连接车机"
+        return if (usb.hasPermission(acc)) "已授权（${acc.model}）" else "等待授权（${acc.model}）"
+    }
+
+    /**
+     * A user-installed app never holds the AOA permission until the system dialog is accepted; the
+     * previous build called BridgeService.start() blindly and the relay died on hasPermission()==false.
+     */
+    private fun startRelayWithUsbPermission() {
+        val usb = getSystemService(UsbManager::class.java) ?: return
+        val acc = usb.accessoryList.orEmpty().firstOrNull()
+        if (acc == null) {
+            CarLifeStateWire.status = "未检测到车机（USB 未连接）"
+            // Still start the service: it keeps the foreground identity and retries on the next attach.
+            BridgeService.start(this)
+            return
+        }
+        if (usb.hasPermission(acc)) {
+            BridgeService.start(this)
+            return
+        }
+        val intent = PendingIntent.getBroadcast(
+            this, 0,
+            Intent(ACTION_USB_PERMISSION).setPackage(packageName),
+            PendingIntent.FLAG_MUTABLE,
+        )
+        runCatching { usb.requestPermission(acc, intent) }
+            .onFailure { AppLog.i("USB requestPermission failed: ${it.javaClass.simpleName}") }
+        CarLifeStateWire.status = "等待 USB 授权…"
     }
 
     /** Capture the panel size once, before any `wm size` override exists. */
@@ -285,4 +367,9 @@ class MainActivity : Activity() {
         }
         runCatching { startActivity(Intent.createChooser(send, "分享日志")) }
     }
+
+    companion object {
+        private const val ACTION_USB_PERMISSION = "com.carlife.mirror.USB_PERMISSION"
+    }
+}
 }
