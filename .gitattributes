@@ -1,0 +1,5 @@
+*.sh text eol=lf
+ksu-module/** text eol=lf
+*.kt text eol=lf
+*.java text eol=lf
+*.aidl text eol=lf

@@ -1,0 +1,133 @@
+package com.carlife.mirror
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ServiceInfo
+import android.hardware.usb.UsbManager
+import android.content.BroadcastReceiver
+import android.os.Build
+import android.os.IBinder
+import android.os.PowerManager
+import com.carlife.mirror.link.TransportCaps
+
+/**
+ * Foreground owner of one CarLife transport session.
+ *
+ * Deliberately small: the transport/session logic itself lives in [CarLifeSession] and the video source
+ * lives in the root-side mirror host, so this service only has to keep the process alive, follow the USB
+ * accessory lifecycle and expose the few entry points the `link/` package calls into.
+ */
+class BridgeService : Service() {
+
+    private var wakeLock: PowerManager.WakeLock? = null
+    private val detachReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == UsbManager.ACTION_USB_ACCESSORY_DETACHED) {
+                AppLog.i("USB_ACCESSORY_DETACHED")
+                releaseWakeLock()
+            }
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        alive = true
+        AppLog.init(this)
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL, getString(R.string.app_name), NotificationManager.IMPORTANCE_LOW),
+        )
+        registerReceiver(detachReceiver, IntentFilter(UsbManager.ACTION_USB_ACCESSORY_DETACHED), RECEIVER_EXPORTED)
+        RootMaintainer.ensureBaselineAsync(this)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        startForeground(NOTIF_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+        acquireWakeLock()
+        when (intent?.action) {
+            ACTION_WIFI_B_AUTO -> AppLog.i("service: wireless auto-start requested")
+            ACTION_WIFI_B_AUTO_OFF -> AppLog.i("service: wireless auto-stop requested")
+            else -> AppLog.i("service: start (${intent?.action ?: "no action"})")
+        }
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        alive = false
+        releaseWakeLock()
+        runCatching { unregisterReceiver(detachReceiver) }
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun buildNotification(): Notification {
+        val open = PendingIntent.getActivity(
+            this, 1,
+            Intent(this, ui.MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val b = Notification.Builder(this, CHANNEL)
+            .setContentTitle(getString(R.string.app_name))
+            .setContentText(CarLifeStateWire.status)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .setCategory(Notification.CATEGORY_SERVICE)
+            .setContentIntent(open)
+        if (Build.VERSION.SDK_INT >= 31) b.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+        return b.build()
+    }
+
+    private fun acquireWakeLock() {
+        if (wakeLock?.isHeld == true) return
+        val pm = getSystemService(PowerManager::class.java) ?: return
+        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "carlife-mirror:session").apply {
+            setReferenceCounted(false)
+            runCatching { acquire(6 * 60 * 60 * 1000L) }
+        }
+    }
+
+    private fun releaseWakeLock() {
+        wakeLock?.let { runCatching { if (it.isHeld) it.release() } }
+        wakeLock = null
+    }
+
+    companion object {
+        const val ACTION_WIFI_B_AUTO = "com.carlife.mirror.WIFI_B_AUTO"
+        const val ACTION_WIFI_B_AUTO_OFF = "com.carlife.mirror.WIFI_B_AUTO_OFF"
+        private const val CHANNEL = "relay"
+        private const val NOTIF_ID = 11
+
+        @Volatile
+        var alive: Boolean = false
+            private set
+
+        /**
+         * A new Wi-Fi subnet was reached: the existing transport may sit on a dead interface. The car
+         * network code calls this instead of restarting the service itself.
+         */
+        @Volatile
+        var restartForCarNet: (() -> Unit)? = null
+
+        fun start(context: Context, action: String? = null) {
+            val i = Intent(context, BridgeService::class.java)
+            if (action != null) i.action = action
+            runCatching { context.startForegroundService(i) }
+                .onFailure { AppLog.i("service: start refused ${it.javaClass.simpleName}") }
+        }
+
+        fun stop(context: Context) {
+            runCatching { context.stopService(Intent(context, BridgeService::class.java)) }
+        }
+
+        /** True when the session carries USB-like audio (AOA or the tcp6 Wi-Fi fallback). */
+        fun usbLike(caps: TransportCaps): Boolean = caps.usbLike
+    }
+}

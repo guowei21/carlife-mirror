@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Version intentionally omitted: do not depend on the head unit's version string. -->
+    <usb-accessory
+        manufacturer="Baidu"
+        model="CarLife" />
+</resources>

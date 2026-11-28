@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">CarLife 镜像中转</string>
+    <string name="cancel">取消</string>
+    <string name="wl_car_pick">选择车机</string>
+
+    <!-- Car presets -->
+    <string name="car_citroen_c5_x">雪铁龙 C5 X</string>
+    <string name="car_dongfeng_df6_2023">东风 DF6 (2023)</string>
+    <string name="car_honda_breeze_2">本田 皓影 二代</string>
+    <string name="car_honda_crv_2026">本田 CR-V (2026)</string>
+    <string name="car_honda_crv_2026_hybrid">本田 CR-V 混动 (2026)</string>
+    <string name="car_honda_crv_6">本田 CR-V 六代</string>
+    <string name="car_honda_vezel_2022">本田 Vezel (2022)</string>
+    <string name="car_hyundai_elantra_7">现代 伊兰特 七代</string>
+    <string name="car_hyundai_ix35_2021">现代 ix35 (2021)</string>
+    <string name="car_hyundai_tucson_nx4c">现代 途胜 NX4c</string>
+    <string name="car_jetta_vs">捷达 VS</string>
+    <string name="car_kia_k3_2023">起亚 K3 (2023)</string>
+    <string name="car_kia_sportage_ace">起亚 狮铂拓界 ACE</string>
+    <string name="car_mazda_3_cn_2025">马自达 3 (2025 国内)</string>
+    <string name="car_mazda_cx5_2025">马自达 CX-5 (2025)</string>
+    <string name="car_mazda_cx50">马自达 CX-50</string>
+    <string name="car_mitsubishi_outlander_4">三菱 欧蓝德 四代</string>
+    <string name="car_peugeot_5008_2024">标致 5008 (2024)</string>
+    <string name="car_skoda_kamiq_gt_2021">斯柯达 Kamiq GT (2021)</string>
+    <string name="car_skoda_octavia_pro">斯柯达 明锐 Pro</string>
+    <string name="car_toyota_bz4x">丰田 bZ4X</string>
+    <string name="car_toyota_corolla_cross_2024">丰田 卡罗拉锐放 (2024)</string>
+    <string name="car_toyota_levin">丰田 雷凌</string>
+    <string name="car_toyota_rav4_2025">丰田 RAV4 (2025)</string>
+    <string name="car_vw_bora_2021">大众 宝来 (2021)</string>
+    <string name="car_vw_discover_pro_9_2">大众 Discover Pro 9.2</string>
+    <string name="car_vw_golf_8_pro">大众 高尔夫 8 Pro</string>
+    <string name="car_vw_golf_8_r_line">大众 高尔夫 8 R-Line</string>
+    <string name="car_vw_id_unyx">大众 ID. UNYX</string>
+    <string name="car_vw_lamando_l">大众 凌渡 L</string>
+    <string name="car_vw_sagitar_2021">大众 速腾 (2021)</string>
+    <string name="car_vw_tayron_gte_2020">大众 探岳 GTE (2020)</string>
+    <string name="car_vw_tharu_xr">大众 途岳 XR</string>
+    <string name="car_vw_tiguan_l_pro">大众 途观 L Pro</string>
+    <string name="car_vw_troc_2026">大众 T-Roc (2026)</string>
+
+    <!-- Video modes -->
+    <string name="video_r800_title">800 × 480</string>
+    <string name="video_r800_sub">低端车机</string>
+    <string name="video_r1024_title">1024 × 600</string>
+    <string name="video_r1024_sub">弱 USB 车机</string>
+    <string name="video_r720_title">1280 × 720</string>
+    <string name="video_r720_sub">通用 16:9</string>
+    <string name="video_r1080_title">1920 × 1080</string>
+    <string name="video_r1080_sub">全高清</string>
+    <string name="video_wide_title">1280 × 480</string>
+    <string name="video_wide_sub">宽屏（上下裁切）</string>
+    <string name="video_wide_mid_title">1728 × 648</string>
+    <string name="video_wide_mid_sub">宽屏中等</string>
+    <string name="video_wide_hd_title">1920 × 720</string>
+    <string name="video_wide_hd_sub">宽屏高清</string>
+    <string name="video_wide_640_title">1920 × 640</string>
+    <string name="video_wide_640_sub">超宽屏</string>
+    <string name="video_wide_2_1_title">1280 × 640</string>
+    <string name="video_wide_2_1_sub">2:1 宽屏</string>
+    <string name="video_wide_976_title">2240 × 976</string>
+    <string name="video_wide_976_sub">超宽车机</string>
+    <string name="video_wide_836_title">1920 × 836</string>
+    <string name="video_wide_836_sub">大众 BT 1420</string>
+    <string name="video_portrait_960_title">960 × 1280</string>
+    <string name="video_portrait_960_sub">竖屏车机</string>
+    <string name="video_portrait_1152_title">960 × 1152</string>
+    <string name="video_portrait_1152_sub">竖屏无黑边</string>
+
+    <!-- FPS -->
+    <string name="fps_auto_title">自动</string>
+    <string name="fps_auto_sub">按车机请求</string>
+    <string name="fps_15_title">15 fps</string>
+    <string name="fps_15_sub">最省带宽</string>
+    <string name="fps_30_title">30 fps</string>
+    <string name="fps_30_sub">推荐</string>
+    <string name="fps_60_title">60 fps</string>
+    <string name="fps_60_sub">高刷车机</string>
+
+    <!-- Music sample rate -->
+    <string name="mrate_auto">自动</string>
+    <string name="mrate_48">48 kHz</string>
+    <string name="mrate_44">44.1 kHz</string>
+    <string name="mrate_32">32 kHz</string>
+    <string name="mrate_24">24 kHz</string>
+    <string name="mrate_22">22.05 kHz</string>
+
+    <!-- Media chunk -->
+    <string name="mchunk_auto">自动</string>
+    <string name="mchunk_4096">4096 字节</string>
+    <string name="mchunk_2560">2560 字节</string>
+    <string name="mchunk_2048">2048 字节</string>
+    <string name="mchunk_1024">1024 字节</string>
+
+    <!-- Voice chunk -->
+    <string name="vchunk_auto">自动</string>
+    <string name="vchunk_2048">2048 字节</string>
+    <string name="vchunk_1024">1024 字节</string>
+    <string name="vchunk_512">512 字节</string>
+
+    <!-- TTS preroll -->
+    <string name="tpreroll_auto">自动</string>
+    <string name="tpreroll_0">无</string>
+    <string name="tpreroll_100">100 毫秒</string>
+    <string name="tpreroll_200">200 毫秒</string>
+    <string name="tpreroll_400">400 毫秒</string>
+
+    <!-- Nav channel -->
+    <string name="navch_vr">VR 通道</string>
+    <string name="navch_tts">TTS 通道</string>
+
+    <!-- Dup down filter -->
+    <string name="dup_down_auto">自动</string>
+    <string name="dup_down_on">开</string>
+    <string name="dup_down_off">关</string>
+
+    <!-- Touch decimation -->
+    <string name="tdec_off">关闭</string>
+    <string name="tdec_x2">每 2 个发 1 个</string>
+</resources>
