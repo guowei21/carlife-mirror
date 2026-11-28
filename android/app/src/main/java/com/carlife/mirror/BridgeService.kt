@@ -48,6 +48,9 @@ class BridgeService : Service() {
         RootMaintainer.ensureBaselineAsync(this)
     }
 
+    private var relay: RelaySession? = null
+    private var relayThread: Thread? = null
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForeground(NOTIF_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         acquireWakeLock()
@@ -56,11 +59,30 @@ class BridgeService : Service() {
             ACTION_WIFI_B_AUTO_OFF -> AppLog.i("service: wireless auto-stop requested")
             else -> AppLog.i("service: start (${intent?.action ?: "no action"})")
         }
+        // The accessory may already be attached when we start from boot or from the UI. openAccessory and the
+        // protocol handshake both block, so the whole relay runs on its own worker.
+        ensureRelay()
         return START_STICKY
+    }
+
+    private fun ensureRelay() {
+        if (relayThread?.isAlive == true) return
+        relayThread = Thread({
+            val session = RelaySession(this)
+            relay = session
+            val ok = runCatching { session.start() }.getOrDefault(false)
+            if (!ok) {
+                AppLog.i("service: relay did not start (no accessory or no permission)")
+                relay = null
+                session.stop("start failed")
+            }
+        }, "relay-start").apply { isDaemon = true; start() }
     }
 
     override fun onDestroy() {
         alive = false
+        relay?.stop("service destroyed")
+        relay = null
         releaseWakeLock()
         runCatching { unregisterReceiver(detachReceiver) }
         super.onDestroy()

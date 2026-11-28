@@ -1,0 +1,169 @@
+package com.carlife.mirror
+
+import android.content.Context
+import android.hardware.usb.UsbManager
+import android.os.ParcelFileDescriptor
+import android.os.PowerManager
+import android.os.SystemClock
+import com.carlife.mirror.aa.AaBridgeCore
+import com.carlife.mirror.aa.CallStateSource
+import com.carlife.mirror.aa.DesktopResolution
+import com.carlife.mirror.aa.DesktopVideoSelection
+import com.carlife.mirror.link.StreamTransport
+import com.carlife.mirror.link.TransportCaps
+import com.carlife.mirror.mirror.MirrorDisplaySource
+import com.carlife.mirror.mirror.MirrorLauncher
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Owns one end-to-end relay: USB accessory -> CarLife transport -> bridge core -> mirror source.
+ *
+ * This is the piece the previous generation spread over a 1400-line service with delegated-display
+ * leasing, child windows and task polling. Here the chain is short on purpose:
+ *
+ * ```
+ * UsbManager.openAccessory()  -> StreamTransport(caps=USB_AOA)
+ * AaBridgeCore                -> H264 encoder input surface
+ * MirrorDisplaySource         -> root host mirrors display 0 into that surface
+ * CarLifeSession              -> protocol, audio, media metadata
+ * ```
+ *
+ * All blocking work happens on the caller's thread; [BridgeService] only reaches this from a worker.
+ */
+internal class RelaySession(private val context: Context) {
+
+    private val app = context.applicationContext ?: context
+    private val running = AtomicBoolean()
+
+    private var accessory: ParcelFileDescriptor? = null
+    private var scheduler: ScheduledExecutorService? = null
+    private var core: AaBridgeCore? = null
+    private var source: MirrorDisplaySource? = null
+    private var session: CarLifeSession? = null
+
+    val active: Boolean get() = running.get()
+
+    /** Open the accessory and start the protocol session. Blocking. */
+    fun start(): Boolean {
+        if (!running.compareAndSet(false, true)) return true
+
+        val usb = app.getSystemService(UsbManager::class.java)
+        val acc = usb?.accessoryList.orEmpty().firstOrNull()
+        if (acc == null) {
+            AppLog.i("RELAY no USB accessory attached")
+            running.set(false)
+            return false
+        }
+        if (!usb.hasPermission(acc)) {
+            AppLog.i("RELAY accessory permission not granted yet (${acc.model})")
+            running.set(false)
+            return false
+        }
+        val pfd = runCatching { usb.openAccessory(acc) }.getOrNull()
+        if (pfd == null) {
+            AppLog.i("RELAY openAccessory failed")
+            running.set(false)
+            return false
+        }
+        accessory = pfd
+        AppLog.i("RELAY accessory open: ${acc.manufacturer}/${acc.model}")
+
+        val sched = Executors.newSingleThreadScheduledExecutor { r ->
+            Thread(r, "relay-scheduler").apply { isDaemon = true }
+        }
+        scheduler = sched
+
+        val bridgeCore = AaBridgeCore(
+            log = { line, ui -> AppLog.i(line, ui) },
+            clockUs = { SystemClock.elapsedRealtimeNanos() / 1_000 },
+            connectingText = "正在连接车机…",
+            waitingText = "等待车机画面…",
+            disconnectedText = "车机已断开，等待重连…",
+        ).apply {
+            transcodeEnabled = true
+            mapHomeKey = true
+            desktopInputEnabled = true
+            usbAudioEnabled = false
+        }
+        core = bridgeCore
+
+        val displaySource = MirrorDisplaySource(app, bridgeCore)
+        source = displaySource
+
+        val transport = StreamTransport.fromPfd(pfd, TransportCaps.USB_AOA, "USB ${acc.model}")
+        val cfg = SessionConfig(
+            screenOn = app.getSystemService(PowerManager::class.java)?.isInteractive ?: true,
+            desktopVideo = DesktopVideoSelection(DesktopResolution.AUTO, 0),
+        )
+
+        val carLife = CarLifeSession(
+            transport = transport,
+            cfg = cfg,
+            bridge = bridgeCore,
+            thermal = PhoneThermal(app),
+            calls = CallStateSource.NONE,
+            onHuSize = { w, h -> AppLog.i("RELAY head unit frame ${w}x$h") },
+            onClosed = { reason -> onSessionClosed(reason) },
+        )
+        session = carLife
+
+        // Surface source first: the core must know where to send the encoder surface before the head unit
+        // finishes its handshake, otherwise the first INIT would land on a core with no listener.
+        displaySource.start()
+        CarLifeStateWire.status = "连接中"
+        carLife.start()
+        AppLog.i("RELAY session started transport=${carLife.transportKind}")
+        return true
+    }
+
+    /** Tear everything down in reverse order; safe to call from any thread. */
+    fun stop(reason: String) {
+        if (!running.compareAndSet(true, false)) return
+        AppLog.i("RELAY stop: $reason")
+        runCatching { session?.close(reason) }
+        session = null
+        runCatching { source?.stop {} }
+        source = null
+        runCatching { MirrorLauncher.stop() }
+        core = null
+        scheduler?.shutdownNow()
+        scheduler = null
+        runCatching { accessory?.close() }
+        accessory = null
+        CarLifeStateWire.reset()
+        CarLifeStateWire.mirrorStatus = "已停止"
+    }
+
+    private fun onSessionClosed(reason: String) {
+        AppLog.i("RELAY CarLife session closed: $reason")
+        // The transport is gone; the mirror host has nothing to draw into, so retire it too. The service
+        // stays alive and waits for the next accessory attach rather than dying here.
+        runCatching { source?.stop {} }
+        source = null
+        CarLifeStateWire.reset()
+        CarLifeStateWire.status = "已断开"
+        running.set(false)
+        runCatching { accessory?.close() }
+        accessory = null
+    }
+
+    companion object {
+        /** How long the caller should wait for the first frame before assuming the transport is stuck. */
+        const val FIRST_FRAME_BUDGET_MS = 20_000L
+
+        fun awaitFirstFrame(session: RelaySession, budgetMs: Long = FIRST_FRAME_BUDGET_MS): Boolean {
+            val scheduler = session.scheduler ?: return false
+            val until = SystemClock.uptimeMillis() + budgetMs
+            while (SystemClock.uptimeMillis() < until) {
+                if (CarLifeStateWire.running) return true
+                if (!session.active) return false
+                runCatching { scheduler.submit {} }.getOrNull()?.get(200, TimeUnit.MILLISECONDS)
+                Thread.sleep(200)
+            }
+            return CarLifeStateWire.running
+        }
+    }
+}
