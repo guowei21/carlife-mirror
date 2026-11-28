@@ -80,6 +80,45 @@ object DisplayRotationMath {
             (sy.toLong() * frameH / lh).toInt().coerceIn(0, frameH - 1),
         )
     }
+    /**
+     * Logical (head unit) point -> current Display 0 logical coordinates for `InputManager.injectInputEvent`.
+     * Handles both 1:1 / matched aspect ratios (after `DisplayTweaker`) and letterboxed/pillarboxed
+     * mirroring (when Display 0 kept its portrait aspect ratio inside a landscape mirror surface).
+     */
+    fun toLogicalDisplay(
+        x: Float, y: Float,
+        frameW: Int, frameH: Int,
+        logicalW: Int, logicalH: Int,
+    ): Pair<Float, Float> {
+        require(frameW > 0 && frameH > 0) { "frame must be positive" }
+        require(logicalW > 0 && logicalH > 0) { "logical display must be positive" }
+        val scale = minOf(frameW.toDouble() / logicalW, frameH.toDouble() / logicalH)
+        val drawnW = logicalW * scale
+        val drawnH = logicalH * scale
+        val offX = (frameW - drawnW) / 2.0
+        val offY = (frameH - drawnH) / 2.0
+        val lx = ((x.toDouble() - offX) * logicalW / drawnW).toFloat().coerceIn(0f, (logicalW - 1).toFloat())
+        val ly = ((y.toDouble() - offY) * logicalH / drawnH).toFloat().coerceIn(0f, (logicalH - 1).toFloat())
+        return lx to ly
+    }
+
+    /** Inverse of [toLogicalDisplay]: Display 0 logical pixel -> head-unit frame pixel (used by knob tap fallback). */
+    fun fromLogicalDisplay(
+        x: Int, y: Int,
+        frameW: Int, frameH: Int,
+        logicalW: Int, logicalH: Int,
+    ): Pair<Float, Float> {
+        require(frameW > 0 && frameH > 0) { "frame must be positive" }
+        require(logicalW > 0 && logicalH > 0) { "logical display must be positive" }
+        val scale = minOf(frameW.toDouble() / logicalW, frameH.toDouble() / logicalH)
+        val drawnW = logicalW * scale
+        val drawnH = logicalH * scale
+        val offX = (frameW - drawnW) / 2.0
+        val offY = (frameH - drawnH) / 2.0
+        val fx = (offX + x.toDouble() * drawnW / logicalW).toFloat().coerceIn(0f, (frameW - 1).toFloat())
+        val fy = (offY + y.toDouble() * drawnH / logicalH).toFloat().coerceIn(0f, (frameH - 1).toFloat())
+        return fx to fy
+    }
 
     /**
      * `wm size` argument for a head unit frame of [frameW] x [frameH] on a panel with the given

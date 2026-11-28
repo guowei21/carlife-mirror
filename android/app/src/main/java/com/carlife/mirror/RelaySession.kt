@@ -41,7 +41,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Threading: [start] and [stop] run on the caller's worker, but the three audio objects insist on the main
  * looper, so every call into them is posted to [main]. Nothing in this class blocks the main thread.
  */
-internal class RelaySession(private val context: Context) {
+internal class RelaySession(
+    private val context: Context,
+    private val onEnded: ((RelaySession) -> Unit)? = null,
+) {
 
     private val app = context.applicationContext ?: context
     private val main = Handler(Looper.getMainLooper())
@@ -67,7 +70,7 @@ internal class RelaySession(private val context: Context) {
             running.set(false)
             return false
         }
-        if (!usb.hasPermission(acc)) {
+        if (!UsbConsent.ensurePermission(app, usb, acc)) {
             AppLog.i("RELAY accessory permission not granted yet (${acc.model})")
             running.set(false)
             return false
@@ -167,6 +170,7 @@ internal class RelaySession(private val context: Context) {
         accessory = null
         CarLifeStateWire.reset()
         CarLifeStateWire.mirrorStatus = "已停止"
+        onEnded?.invoke(this)
     }
 
     /** The cable was pulled: stop capture and tell the resume policy this was a physical detach. */
@@ -199,6 +203,7 @@ internal class RelaySession(private val context: Context) {
         running.set(false)
         runCatching { accessory?.close() }
         accessory = null
+        onEnded?.invoke(this)
     }
 
     companion object {

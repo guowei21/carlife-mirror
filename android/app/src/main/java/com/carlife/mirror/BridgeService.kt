@@ -12,7 +12,9 @@ import android.content.pm.ServiceInfo
 import android.hardware.usb.UsbManager
 import android.content.BroadcastReceiver
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import com.carlife.mirror.link.TransportCaps
 import com.carlife.mirror.ui.MainActivity
@@ -26,17 +28,51 @@ import com.carlife.mirror.ui.MainActivity
  */
 class BridgeService : Service() {
 
+    private val main = Handler(Looper.getMainLooper())
+    private val relayLock = Any()
     private var wakeLock: PowerManager.WakeLock? = null
-    private val detachReceiver = object : BroadcastReceiver() {
+    private var relay: RelaySession? = null
+    private var relayThread: Thread? = null
+
+    private val usbReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action == UsbManager.ACTION_USB_ACCESSORY_DETACHED) {
-                AppLog.i("USB_ACCESSORY_DETACHED")
-                // A real cable pull: tell the resume policy so the player is paused once, not on every retry,
-                // and release the capture. The session itself closes via its own transport EOF.
-                relay?.onPhysicalDetach()
-                releaseWakeLock()
+            when (intent.action) {
+                UsbManager.ACTION_USB_ACCESSORY_DETACHED -> {
+                    AppLog.i("USB_ACCESSORY_DETACHED")
+                    // A real cable pull: tell the resume policy so the player is paused once, not on every retry,
+                    // and release the capture. The session itself closes via its own transport EOF.
+                    relay?.onPhysicalDetach()
+                    releaseWakeLock()
+                    scheduleUsbPoll()
+                }
+                UsbManager.ACTION_USB_ACCESSORY_ATTACHED -> {
+                    AppLog.i("USB_ACCESSORY_ATTACHED (service)")
+                    tryStartIfAccessoryPresent()
+                }
+                ACTION_USB_STATE -> {
+                    val connected = intent.getBooleanExtra("connected", false)
+                    val configured = intent.getBooleanExtra("configured", false)
+                    val accessory = intent.getBooleanExtra("accessory", false)
+                    if (connected && configured && accessory) {
+                        AppLog.i("USB_STATE accessory configured")
+                        tryStartIfAccessoryPresent()
+                    }
+                }
             }
         }
+    }
+
+    private val usbPollTick = object : Runnable {
+        override fun run() {
+            if (!alive) return
+            tryStartIfAccessoryPresent()
+            main.postDelayed(this, USB_POLL_MS)
+        }
+    }
+
+    private fun scheduleUsbPoll() {
+        main.removeCallbacks(usbPollTick)
+        main.postDelayed(usbPollTick, USB_POLL_MS)
     }
 
     override fun onCreate() {
@@ -47,12 +83,15 @@ class BridgeService : Service() {
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL, getString(R.string.app_name), NotificationManager.IMPORTANCE_LOW),
         )
-        registerReceiver(detachReceiver, IntentFilter(UsbManager.ACTION_USB_ACCESSORY_DETACHED), RECEIVER_EXPORTED)
+        val filter = IntentFilter().apply {
+            addAction(UsbManager.ACTION_USB_ACCESSORY_DETACHED)
+            addAction(UsbManager.ACTION_USB_ACCESSORY_ATTACHED)
+            addAction(ACTION_USB_STATE)
+        }
+        registerReceiver(usbReceiver, filter, RECEIVER_EXPORTED)
         RootMaintainer.ensureBaselineAsync(this)
+        scheduleUsbPoll()
     }
-
-    private var relay: RelaySession? = null
-    private var relayThread: Thread? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForeground(NOTIF_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
@@ -64,30 +103,51 @@ class BridgeService : Service() {
         }
         // The accessory may already be attached when we start from boot or from the UI. openAccessory and the
         // protocol handshake both block, so the whole relay runs on its own worker.
-        ensureRelay()
+        tryStartIfAccessoryPresent(logMissing = true)
         return START_STICKY
     }
 
+    private fun tryStartIfAccessoryPresent(logMissing: Boolean = false) {
+        val usb = getSystemService(UsbManager::class.java) ?: return
+        if (usb.accessoryList.orEmpty().isEmpty()) {
+            if (logMissing) AppLog.i("service: waiting for USB accessory")
+            return
+        }
+        ensureRelay()
+    }
+
     private fun ensureRelay() {
-        if (relayThread?.isAlive == true) return
-        relayThread = Thread({
-            val session = RelaySession(this)
-            relay = session
-            val ok = runCatching { session.start() }.getOrDefault(false)
-            if (!ok) {
-                AppLog.i("service: relay did not start (no accessory or no permission)")
-                relay = null
-                session.stop("start failed")
-            }
-        }, "relay-start").apply { isDaemon = true; start() }
+        synchronized(relayLock) {
+            if (relayThread?.isAlive == true || relay?.active == true) return
+            relayThread = Thread({
+                val session = RelaySession(this) { ended ->
+                    main.post {
+                        synchronized(relayLock) {
+                            if (relay === ended) relay = null
+                        }
+                        scheduleUsbPoll()
+                    }
+                }
+                synchronized(relayLock) { relay = session }
+                val ok = runCatching { session.start() }.getOrDefault(false)
+                if (!ok) {
+                    AppLog.i("service: relay did not start (no accessory or no permission)")
+                    synchronized(relayLock) {
+                        if (relay === session) relay = null
+                    }
+                    session.stop("start failed")
+                }
+            }, "relay-start").apply { isDaemon = true; start() }
+        }
     }
 
     override fun onDestroy() {
         alive = false
+        main.removeCallbacks(usbPollTick)
         relay?.stop("service destroyed")
         relay = null
         releaseWakeLock()
-        runCatching { unregisterReceiver(detachReceiver) }
+        runCatching { unregisterReceiver(usbReceiver) }
         super.onDestroy()
     }
 
@@ -130,9 +190,10 @@ class BridgeService : Service() {
     companion object {
         const val ACTION_WIFI_B_AUTO = "com.carlife.mirror.WIFI_B_AUTO"
         const val ACTION_WIFI_B_AUTO_OFF = "com.carlife.mirror.WIFI_B_AUTO_OFF"
+        private const val ACTION_USB_STATE = "android.hardware.usb.action.USB_STATE"
+        private const val USB_POLL_MS = 1_000L
         private const val CHANNEL = "relay"
         private const val NOTIF_ID = 11
-
         @Volatile
         var alive: Boolean = false
             private set

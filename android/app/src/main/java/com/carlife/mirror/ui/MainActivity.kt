@@ -23,8 +23,8 @@ import com.carlife.mirror.BridgeService
 import com.carlife.mirror.CarLifeStateWire
 import com.carlife.mirror.R
 import com.carlife.mirror.RootMaintainer
+import com.carlife.mirror.UsbConsent
 import com.carlife.mirror.root.RootShell
-
 /**
  * Four plain pages, no Compose and no material library: status, screen, wheel, diagnostics.
  *
@@ -310,24 +310,30 @@ class MainActivity : Activity() {
 
     private fun usbStatus(): String {
         val usb = getSystemService(UsbManager::class.java) ?: return "无 USB 服务"
-        val acc = usb.accessoryList.orEmpty().firstOrNull() ?: return "未连接车机"
+        val acc = usb.accessoryList.orEmpty().firstOrNull() ?: run {
+            usbPermissionAsked = null
+            return "未连接车机"
+        }
         return if (usb.hasPermission(acc)) "已授权（${acc.model}）" else "等待授权（${acc.model}）"
     }
 
     /**
      * A user-installed app never holds the AOA permission until the system dialog is accepted; the
-     * previous build called BridgeService.start() blindly and the relay died on hasPermission()==false.
+     * privileged priv-app path silently grants it via `UsbConsent`, and if that ever fails we fall
+     * back to the system prompt. Always call `BridgeService.start` when permitted because the service
+     * may already be alive from boot while still idle.
      */
     private fun startRelayWithUsbPermission() {
         val usb = getSystemService(UsbManager::class.java) ?: return
         val acc = usb.accessoryList.orEmpty().firstOrNull()
         if (acc == null) {
+            usbPermissionAsked = null
             CarLifeStateWire.status = "未检测到车机（USB 未连接）"
-            // Still start the service: it keeps the foreground identity and retries on the next attach.
+            // Still start the service: it keeps the foreground identity and picks up the next attach.
             BridgeService.start(this)
             return
         }
-        if (usb.hasPermission(acc)) {
+        if (UsbConsent.ensurePermission(this, usb, acc)) {
             BridgeService.start(this)
             return
         }
@@ -336,15 +342,16 @@ class MainActivity : Activity() {
 
     /**
      * Called whenever the activity comes to the foreground or is launched by the accessory filter.
-     * Shows the consent dialog exactly once per attached accessory; after consent the relay starts
-     * by itself so the head unit never waits for the user to press anything.
+     * Grants silently when privileged; otherwise shows the consent dialog once per attached accessory.
      */
     private fun maybeRequestUsbPermission() {
         val usb = getSystemService(UsbManager::class.java) ?: return
-        val acc = usb.accessoryList.orEmpty().firstOrNull() ?: return
-        if (usb.hasPermission(acc)) {
-            // Already trusted: no dialog, just run. Covers the case where the service was not up yet.
-            if (!BridgeService.alive) BridgeService.start(this)
+        val acc = usb.accessoryList.orEmpty().firstOrNull() ?: run {
+            usbPermissionAsked = null
+            return
+        }
+        if (UsbConsent.ensurePermission(this, usb, acc)) {
+            BridgeService.start(this)
             return
         }
         requestUsbPermission(usb, acc)
@@ -356,14 +363,13 @@ class MainActivity : Activity() {
         val intent = PendingIntent.getBroadcast(
             this, 0,
             Intent(ACTION_USB_PERMISSION).setPackage(packageName),
-            PendingIntent.FLAG_MUTABLE,
+            PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         runCatching { usb.requestPermission(acc, intent) }
             .onSuccess { AppLog.i("USB permission requested for ${acc.model}") }
             .onFailure { AppLog.i("USB requestPermission failed: ${it.javaClass.simpleName}") }
         CarLifeStateWire.status = "等待 USB 授权…"
     }
-
     /** One dialog per accessory object; a re-attach produces a new object and may ask again. */
     private var usbPermissionAsked: android.hardware.usb.UsbAccessory? = null
 

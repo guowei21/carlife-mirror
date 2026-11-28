@@ -70,4 +70,20 @@ class DisplayRotationMathTest {
         // Landscape head unit frame on a portrait panel: the override is expressed tall-first.
         assertEquals(720 to 1920, DisplayRotationMath.wmSize(1920, 720, naturalW, naturalH, ROTATION_90))
     }
+
+    @Test
+    fun logicalDisplayMapsMatchedAndLetterboxedFrames() {
+        val (mx, my) = DisplayRotationMath.toLogicalDisplay(960f, 540f, 1920, 1080, 1920, 1080)
+        assertEquals(960f, mx, 0.5f)
+        assertEquals(540f, my, 0.5f)
+
+        // Portrait 1080x2400 centered inside landscape 1920x1080: center still hits 540, 1200.
+        val (px, py) = DisplayRotationMath.toLogicalDisplay(960f, 540f, 1920, 1080, 1080, 2400)
+        assertEquals(540f, px, 1.0f)
+        assertEquals(1200f, py, 1.0f)
+
+        val (fx, fy) = DisplayRotationMath.fromLogicalDisplay(540, 1200, 1920, 1080, 1080, 2400)
+        assertEquals(960f, fx, 1.0f)
+        assertEquals(540f, fy, 1.0f)
+    }
 }

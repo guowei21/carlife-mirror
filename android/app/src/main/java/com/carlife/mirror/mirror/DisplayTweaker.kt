@@ -1,11 +1,12 @@
 package com.carlife.mirror.mirror
 
 import android.content.Context
+import android.hardware.display.DisplayManager
+import android.view.Display
 import com.carlife.mirror.AppLog
 import com.carlife.mirror.input.DisplayRotationMath
 import com.carlife.mirror.root.RootShell
 import com.carlife.mirror.ui.MirrorPrefs
-
 /**
  * Fits the phone's own main display to the head unit and keeps it awake.
  *
@@ -22,8 +23,7 @@ internal object DisplayTweaker {
      */
     fun apply(context: Context, frameW: Int, frameH: Int, density: Int, rotation: Int): Boolean {
         val prefs = MirrorPrefs(context)
-        val naturalW = prefs.naturalWidth
-        val naturalH = prefs.naturalHeight
+        val (naturalW, naturalH) = ensureNaturalSize(context, prefs)
         if (naturalW <= 0 || naturalH <= 0 || frameW <= 0 || frameH <= 0) {
             AppLog.i("PANEL skip: natural=${naturalW}x$naturalH frame=${frameW}x$frameH")
             return false
@@ -40,10 +40,42 @@ internal object DisplayTweaker {
         val r = RootShell.run(cmd, 20_000L)
         AppLog.i("PANEL apply ${frameW}x$frameH dpi=$dpi -> wm ${w}x$h rot=$rotation: ${RootShell.describe(r)}")
         if (!r.ok) return false
-        // Rotation and density are applied asynchronously; the mirror host reads the panel size lazily, so
-        // a short settle keeps the first frame from being composited at the old geometry.
+        // Rotation and density are applied asynchronously; give WindowManager a short settle window
+        // before the host reads the live logical size.
+        runCatching { Thread.sleep(150) }
         MirrorHostLink.resize(frameW, frameH, dpi, rotation)
         return true
+    }
+
+    /** Capture the physical panel size even when the service booted headless before MainActivity opened. */
+    private fun ensureNaturalSize(context: Context, prefs: MirrorPrefs): Pair<Int, Int> {
+        if (prefs.naturalWidth > 0 && prefs.naturalHeight > 0) {
+            return prefs.naturalWidth to prefs.naturalHeight
+        }
+        val mode = runCatching {
+            context.getSystemService(DisplayManager::class.java)
+                ?.getDisplay(Display.DEFAULT_DISPLAY)
+                ?.mode
+        }.getOrNull()
+        var nw = mode?.physicalWidth ?: 0
+        var nh = mode?.physicalHeight ?: 0
+        if (nw <= 0 || nh <= 0) {
+            val out = RootShell.run("wm size", 8_000L).output
+            val m = Regex("""Physical size:\s*(\d+)x(\d+)""").find(out)
+            if (m != null) {
+                nw = m.groupValues[1].toIntOrNull() ?: 0
+                nh = m.groupValues[2].toIntOrNull() ?: 0
+            }
+        }
+        if (nw > 0 && nh > 0) {
+            val short = minOf(nw, nh)
+            val long = maxOf(nw, nh)
+            prefs.naturalWidth = short
+            prefs.naturalHeight = long
+            AppLog.i("PANEL natural resolved ${short}x$long")
+            return short to long
+        }
+        return 0 to 0
     }
 
     fun applyAsync(context: Context, frameW: Int, frameH: Int, density: Int, rotation: Int, onDone: ((Boolean) -> Unit)? = null) {

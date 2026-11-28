@@ -1,7 +1,10 @@
 package com.carlife.mirror.mirror
 
 import android.content.Context
+import android.hardware.display.DisplayManager
+import android.view.Display
 import android.view.KeyEvent
+import android.view.MotionEvent
 import com.carlife.mirror.AppLog
 import com.carlife.mirror.CarLifeStateWire
 import com.carlife.mirror.aa.AaLifecycle
@@ -13,16 +16,16 @@ import com.carlife.mirror.aa.TerminalSource
 import com.carlife.mirror.aa.TouchPoint
 import com.carlife.mirror.input.BridgeChAndroid
 import com.carlife.mirror.input.CarKeyRouter
+import com.carlife.mirror.input.DisplayRotationMath
+import com.carlife.mirror.knob.KnobAccessibilityService
+import com.carlife.mirror.knob.KnobFocusNav
 import com.carlife.mirror.ui.MirrorPrefs
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The CarLife side of the relay: it receives the encoder's input surface from the bridge core and asks the
-import com.carlife.mirror.input.BridgeChAndroid
-import com.carlife.mirror.input.CarKeyRouter
-import com.carlife.mirror.knob.KnobAccessibilityService
-import com.carlife.mirror.ui.MirrorPrefs
- * polling and no child windows - one surface in, one display mirrored out, one input path back.
+ * root-side mirror host to composite display 0 directly into that surface. No polling and no child windows -
+ * one surface in, one display mirrored out, one input path back.
  */
 internal class MirrorDisplaySource(
     context: Context,
@@ -60,6 +63,7 @@ internal class MirrorDisplaySource(
         core.desktopMedia = null
         core.enableDesktopSurface(this)
         AppLog.i("MIRROR source started")
+        wireKnobTapInjector()
         MirrorLauncher.ensureStartedAsync(app) { ok ->
             CarLifeStateWire.mirrorStatus = if (ok) "宿主已连接" else "宿主未启动"
             AppLog.i("MIRROR host ready=$ok")
@@ -68,10 +72,10 @@ internal class MirrorDisplaySource(
 
     override fun stop(onDone: () -> Unit) {
         stopping.set(true)
+        KnobAccessibilityService.instance?.let { if (it.tapInjector === knobTap) it.tapInjector = null }
         MirrorHostLink.stop()
         runCatching { core.stopDesktopSurface { onDone() } }.onFailure { onDone() }
     }
-
     // --- video ---
 
     override fun onSurfaceAvailable(generation: Long, input: SurfaceVideoInput) {
@@ -81,6 +85,7 @@ internal class MirrorDisplaySource(
         frameH = input.height
         density = input.density
         val rotation = prefs.panelRotation
+        wireKnobTapInjector()
         val surface = input.surface
         AppLog.i("MIRROR surface ${frameW}x$frameH dpi=$density rot=$rotation gen=$generation")
 
@@ -125,6 +130,9 @@ internal class MirrorDisplaySource(
 
     override fun sendTouch(action: Int, actionIndex: Int, points: List<TouchPoint>) {
         if (points.isEmpty() || points.size > 10) return
+        if ((action and MotionEvent.ACTION_MASK) == MotionEvent.ACTION_DOWN) {
+            KnobAccessibilityService.userTouch()
+        }
         val ids = IntArray(points.size) { points[it].id }
         val xs = FloatArray(points.size) { points[it].x.toFloat() }
         val ys = FloatArray(points.size) { points[it].y.toFloat() }
@@ -136,6 +144,7 @@ internal class MirrorDisplaySource(
     }
 
     override fun sendKey(keycode: Int) {
+        if (prefs.knobRing && handleKnobKey(keycode)) return
         val now = android.os.SystemClock.uptimeMillis()
         val decision = CarKeyRouter.decide(
             keycode = keycode,
@@ -166,10 +175,43 @@ internal class MirrorDisplaySource(
     }
 
     override fun sendRotary(delta: Int) {
+        if (prefs.knobRing && KnobAccessibilityService.rotate(delta)) return
         for (key in CarKeyRouter.rotaryKeys(delta, prefs.knobUseTabs)) {
             MirrorHostLink.injectKey(KeyEvent.ACTION_DOWN, key)
             MirrorHostLink.injectKey(KeyEvent.ACTION_UP, key)
         }
+    }
+
+    private fun handleKnobKey(keycode: Int): Boolean = when (keycode) {
+        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> KnobAccessibilityService.press()
+        KeyEvent.KEYCODE_DPAD_UP -> KnobAccessibilityService.tilt(KnobFocusNav.Direction.UP)
+        KeyEvent.KEYCODE_DPAD_DOWN -> KnobAccessibilityService.tilt(KnobFocusNav.Direction.DOWN)
+        KeyEvent.KEYCODE_DPAD_LEFT -> KnobAccessibilityService.tilt(KnobFocusNav.Direction.LEFT)
+        KeyEvent.KEYCODE_DPAD_RIGHT -> KnobAccessibilityService.tilt(KnobFocusNav.Direction.RIGHT)
+        else -> false
+    }
+
+    private val knobTap: (Int, Int) -> Unit = { x, y ->
+        val fw = frameW
+        val fh = frameH
+        if (fw > 0 && fh > 0) {
+            val dm = app.getSystemService(DisplayManager::class.java)
+            val pt = android.graphics.Point()
+            @Suppress("DEPRECATION")
+            dm?.getDisplay(Display.DEFAULT_DISPLAY)?.getRealSize(pt)
+            val lw = if (pt.x > 0) pt.x else fw
+            val lh = if (pt.y > 0) pt.y else fh
+            val (fx, fy) = DisplayRotationMath.fromLogicalDisplay(x, y, fw, fh, lw, lh)
+            val ids = intArrayOf(0)
+            val xs = floatArrayOf(fx)
+            val ys = floatArrayOf(fy)
+            MirrorHostLink.injectTouch(MotionEvent.ACTION_DOWN, 0, ids, xs, ys)
+            MirrorHostLink.injectTouch(MotionEvent.ACTION_UP, 0, ids, xs, ys)
+        }
+    }
+
+    private fun wireKnobTapInjector() {
+        KnobAccessibilityService.instance?.tapInjector = knobTap
     }
 
     private fun injectPair(keycode: Int) {

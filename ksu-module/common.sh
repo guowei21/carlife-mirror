@@ -56,6 +56,9 @@ apply_keepalive_pkg() {
     cmd appops set "$target" "$op" allow >/dev/null 2>&1 || true
   done
   am set-standby-bucket "$target" active >/dev/null 2>&1 || true
+  for perm in POST_NOTIFICATIONS READ_PHONE_STATE BLUETOOTH_CONNECT NEARBY_WIFI_DEVICES; do
+    pm grant "$target" "android.permission.$perm" >/dev/null 2>&1 || true
+  done
   pid="$(first_pid "$target")"
   if [ -n "$pid" ]; then
     echo -800 >"/proc/$pid/oom_score_adj" 2>/dev/null || true
