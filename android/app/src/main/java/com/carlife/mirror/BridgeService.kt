@@ -48,7 +48,6 @@ import com.carlife.mirror.aa.RefDecoder
 import com.carlife.mirror.aa.VideoGeometry
 import com.carlife.mirror.root.DelegatedDesktopAccess
 import com.carlife.mirror.audio.DesktopAudioCapture
-import com.carlife.mirror.audio.DesktopAudioState
 import com.carlife.mirror.root.DesktopFailure
 import com.carlife.mirror.audio.DesktopMusicPlayback
 import com.carlife.mirror.root.DesktopRecoveryPolicy
@@ -1158,7 +1157,7 @@ class BridgeService : Service() {
             val ref = arrayOfNulls<BridgeHost>(1)
             val conn = MirrorSourceConnector(applicationContext, core) { reason ->
                 val kind = DesktopFailure.OTHER
-                main.post { ref[0]?.let { onDesktopSourceFailed(it, reason) } }
+                main.post { ref[0]?.let { onDesktopSourceFailed(it, kind) } }
             }
             CarKeyRouter.attach(applicationContext, { MirrorHostLink.sendKey(it) }) { on -> core.desktopVoiceStatus(on) }
             AppLog.i("DEX: видео ${mode.outW}x${mode.outH} через CarLife; звук по USB по настройке; микрофон CarLife не передаётся")

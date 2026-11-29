@@ -1,5 +1,7 @@
 package com.carlife.mirror.root
 
+import com.carlife.mirror.root.ManualAccessPolicy
+
 import android.app.Activity
 import android.app.Instrumentation
 import android.app.UiAutomation
