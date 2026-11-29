@@ -176,17 +176,7 @@ public final class ManualAccessLauncher {
      */
     /** h1007: Android 13–15, тач на ГУ при погашенном экране телефона через shell-тачскрин uinput. */
     private static void startUinputHost(ManualAccessPolicy.Options options, int appPid, boolean root) {
-        return; // 触摸屏已并入 MirrorHostMain
-        try {
-            String apk = System.getProperty("java.class.path");
-            String command = root ? RootHostPolicy.rootStartCommand(apk, options.packageName, appPid)
-                : RootHostPolicy.startCommand(apk, options.packageName, appPid);
-            java.lang.Process process = new ProcessBuilder("/system/bin/sh", "-c", command).redirectErrorStream(true).start();
-            process.getOutputStream().close();
-            if (!process.waitFor(5, TimeUnit.SECONDS)) process.destroyForcibly();
-        } catch (Exception error) {
-            System.out.println("Хост тачскрина не запущен: " + safe(error.getMessage()));
-        }
+        // 触摸屏已经并入 MirrorHostMain（root 宿主同一个进程里开 /dev/uinput），不再单独起 shell 宿主。
     }
 
     private static void startVdmHost(ManualAccessPolicy.Options options, int appPid, boolean root) {
