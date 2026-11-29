@@ -2,7 +2,7 @@ name: Build CarLife Mirror
 
 on:
   push:
-    branches: [main]
+    branches: ["**"]
   workflow_dispatch:
     inputs:
       variant:
