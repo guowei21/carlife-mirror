@@ -1,6 +1,5 @@
 // Ported from SadykovIV/headswap_desk (GPL-3.0), author Ildar Sadykov.
-package com.carlife.mirror.root
-
+package com.carlife.mirror.root;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;

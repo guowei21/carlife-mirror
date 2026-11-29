@@ -1,6 +1,5 @@
 // Ported from SadykovIV/headswap_desk (GPL-3.0), author Ildar Sadykov.
-package com.carlife.mirror.root
-
+package com.carlife.mirror.root;
 import android.os.Build;
 import android.os.Process;
 import android.os.SystemClock;
