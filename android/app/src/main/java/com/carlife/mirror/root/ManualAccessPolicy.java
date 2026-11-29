@@ -19,7 +19,7 @@ public final class ManualAccessPolicy {
     /** Class names live in our namespace, independent of the installed applicationId. */
     static final String DEX_CLASS_PACKAGE = ManualAccessPolicy.class.getName().substring(0, ManualAccessPolicy.class.getName().lastIndexOf('.'));
     public static final String ENTRY = DEX_CLASS_PACKAGE + ".ManualAccessLauncher";
-    public static final String INSTRUMENTATION_CLASS = DEX_CLASS_PACKAGE + ".DelegatedDesktopInstrumentation";
+    public static final String INSTRUMENTATION_CLASS = DEX_CLASS_PACKAGE + ".AccessInstrumentation";
     public static final String TOKEN_ARGUMENT = "headswap_activation_token";
     public static final String AUDIO_ARGUMENT = "headswap_audio";
     public static final String NO_HIDDEN_API_CHECKS = "--no-hidden-api-checks";

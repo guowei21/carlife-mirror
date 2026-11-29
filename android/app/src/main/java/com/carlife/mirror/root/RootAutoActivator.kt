@@ -1,6 +1,5 @@
 package com.carlife.mirror.root
 
-import com.carlife.mirror.root.ManualAccessPolicy
 
 import android.content.Context
 import com.carlife.mirror.protocol.AppLog
@@ -75,8 +74,7 @@ object RootAutoActivator {
                 append("cmd appops set $pkg RUN_IN_BACKGROUND allow >/dev/null 2>&1 || true; ")
                 append(RootHostPolicy.rootStartCommand(apk, pkg, android.os.Process.myPid()))
                 append("; ")
-                val options = ManualAccessPolicy.Options(true, false, pkg, ActivationToken(ctx).current(), false, true)
-                append(ManualAccessPolicy.launchCommand(options))
+                append(ActivationToken(ctx).instrumentCommand(audio = true))
             }
             val r = RootShell.run(cmd, RootShell.ACTIVATE_TIMEOUT_MS)
             AppLog.i("ROOT 自动激活($why): ${RootShell.describe(r)}", true)

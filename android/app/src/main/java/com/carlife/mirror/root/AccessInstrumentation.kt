@@ -1,6 +1,5 @@
 package com.carlife.mirror.root
 
-import com.carlife.mirror.root.ManualAccessPolicy
 
 import android.app.Activity
 import android.app.Instrumentation
@@ -32,7 +31,7 @@ class AccessInstrumentation : Instrumentation() {
     }
 
     override fun onStart() {
-        val token = args.getString(ManualAccessPolicy.TOKEN_ARGUMENT)
+        val token = args.getString(TOKEN_ARGUMENT)
         val ctx = targetContext
         val expected = runCatching { ActivationToken(ctx).current() }.getOrNull()
         if (expected == null || token == null || token != expected) {
