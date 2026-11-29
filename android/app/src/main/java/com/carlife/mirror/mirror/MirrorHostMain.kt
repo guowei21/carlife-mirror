@@ -490,10 +490,6 @@ class MirrorHostMain private constructor(private val args: RootHostPolicy.Args) 
             .toString(Charsets.UTF_8) == args.packageName
     }.getOrDefault(false)
 
-    private fun Throwable.describe(): String {
-        val cause = (this as? java.lang.reflect.InvocationTargetException)?.targetException ?: this
-        return "${cause.javaClass.simpleName}: ${cause.message}".take(300)
-    }
 
     companion object {
         private const val SHELL_PACKAGE = "com.android.shell"
@@ -519,3 +515,8 @@ class MirrorHostMain private constructor(private val args: RootHostPolicy.Args) 
 private fun systemService(name: String): IBinder = checkNotNull(
     Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java).invoke(null, name) as IBinder?,
 ) { "没有系统服务 $name" }
+/** 反射异常摊平成人能看的一行（嵌套类也要用，所以放文件级）。 */
+private fun Throwable.describe(): String {
+    val cause = (this as? java.lang.reflect.InvocationTargetException)?.targetException ?: this
+    return "${cause.javaClass.simpleName}: ${cause.message}".take(300)
+}
