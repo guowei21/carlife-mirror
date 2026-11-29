@@ -70,7 +70,7 @@ import com.carlife.mirror.link.diag.NetProbe
 import com.carlife.mirror.link.diag.WLog
 import com.carlife.mirror.link.wifi.HotspotBeacon
 import com.carlife.mirror.link.wifi.LanIface
-import com.carlife.mirror.ui.HeadswapNotification
+import com.carlife.mirror.ui.MirrorNotification
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 
@@ -248,7 +248,7 @@ class BridgeService : Service() {
             return stickiness()
         }
         // startForegroundService требует startForeground в течение 5 с, делаем сразу
-        val n = HeadswapNotification.build(this, CHANNEL, NOTIF_ID)
+        val n = MirrorNotification.build(this, CHANNEL, NOTIF_ID)
         if (intent == null) {
             // процесс убит системой (LMK посреди сессии по воздуху, h610), Android поднял сервис по START_STICKY
             try {
