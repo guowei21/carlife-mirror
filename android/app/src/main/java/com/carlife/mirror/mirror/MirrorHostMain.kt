@@ -15,7 +15,7 @@ import android.os.Looper
 import android.os.Process
 import android.util.SparseArray
 import android.view.Display
-import android.view.DisplayInfo
+import android.graphics.Point
 import android.view.Surface
 import androidx.annotation.Keep
 import com.carlife.mirror.input.DisplayRotationMath
@@ -115,12 +115,12 @@ class MirrorHostMain private constructor(private val args: RootHostPolicy.Args) 
     }.getOrDefault(1080 to 2400)
 
     /** 逻辑尺寸（`wm size` 覆盖之后）。SurfaceControl 投影的源矩形用它。 */
+    @Suppress("DEPRECATION")
     private fun logicalSize(): Pair<Int, Int> = runCatching {
         val d = checkNotNull(defaultDisplay()) { "没有 display 0" }
-        val info = DisplayInfo()
-        @Suppress("DEPRECATION")
-        Display::class.java.getMethod("getDisplayInfo", DisplayInfo::class.java).invoke(d, info)
-        info.logicalWidth to info.logicalHeight
+        val point = Point()
+        d.getRealSize(point)
+        point.x to point.y
     }.getOrDefault(panelSize())
 
     private fun density(): Int = runCatching {

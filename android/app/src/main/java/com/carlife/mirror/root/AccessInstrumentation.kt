@@ -21,13 +21,15 @@ import com.carlife.mirror.protocol.AppLog
  * 能调 `am instrument` 的进程。
  */
 class AccessInstrumentation : Instrumentation() {
+    private var args: Bundle = Bundle()
+
     override fun onCreate(arguments: Bundle?) {
+        args = arguments ?: Bundle()
         super.onCreate(arguments)
         start()
     }
 
     override fun onStart() {
-        val args = arguments ?: Bundle()
         val token = args.getString(ManualAccessPolicy.TOKEN_ARGUMENT)
         val ctx = targetContext
         val expected = runCatching { ActivationToken(ctx).current() }.getOrNull()

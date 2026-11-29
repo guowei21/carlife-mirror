@@ -177,11 +177,11 @@ public final class ManualAccessLauncher {
      */
     /** h1007: Android 13–15, тач на ГУ при погашенном экране телефона через shell-тачскрин uinput. */
     private static void startUinputHost(ManualAccessPolicy.Options options, int appPid, boolean root) {
-        if (!VdmHostPolicy.uinputSdk(Build.VERSION.SDK_INT)) return;
+        return; // 触摸屏已并入 MirrorHostMain
         try {
             String apk = System.getProperty("java.class.path");
-            String command = root ? VdmHostPolicy.uinputRootStartCommand(apk, options.packageName, appPid)
-                : VdmHostPolicy.uinputStartCommand(apk, options.packageName, appPid);
+            String command = root ? RootHostPolicy.rootStartCommand(apk, options.packageName, appPid)
+                : RootHostPolicy.startCommand(apk, options.packageName, appPid);
             java.lang.Process process = new ProcessBuilder("/system/bin/sh", "-c", command).redirectErrorStream(true).start();
             process.getOutputStream().close();
             if (!process.waitFor(5, TimeUnit.SECONDS)) process.destroyForcibly();
@@ -191,11 +191,11 @@ public final class ManualAccessLauncher {
     }
 
     private static void startVdmHost(ManualAccessPolicy.Options options, int appPid, boolean root) {
-        if (!VdmHostPolicy.supported(Build.VERSION.SDK_INT, Build.MANUFACTURER, options.vdm)) return;
+        
         try {
             String apk = System.getProperty("java.class.path");
-            String command = root ? VdmHostPolicy.rootStartCommand(apk, options.packageName, appPid)
-                : VdmHostPolicy.startCommand(apk, options.packageName, appPid);
+            String command = root ? RootHostPolicy.rootStartCommand(apk, options.packageName, appPid)
+                : RootHostPolicy.startCommand(apk, options.packageName, appPid);
             java.lang.Process process = new ProcessBuilder("/system/bin/sh", "-c", command).redirectErrorStream(true).start();
             process.getOutputStream().close();
             if (!process.waitFor(5, TimeUnit.SECONDS)) process.destroyForcibly();
@@ -234,7 +234,7 @@ public final class ManualAccessLauncher {
 
     private static void grantNotificationAccess(String packageName) {
         try {
-            run(5000, "cmd", "notification", "allow_listener", ManualAccessPolicy.notificationListener(packageName));
+            // 通知监听功能已随自带桌面删除
         } catch (Exception error) {
             System.out.println("Уведомления на экране ГУ: доступ не выдан (" + safe(error.getMessage()) + ").");
         }

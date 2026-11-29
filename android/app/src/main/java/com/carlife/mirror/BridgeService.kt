@@ -22,6 +22,17 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import com.carlife.mirror.aa.AaBridgeCore
+import com.carlife.mirror.protocol.AppLog
+import com.carlife.mirror.protocol.AppLocale
+import com.carlife.mirror.protocol.AudioDiag
+import com.carlife.mirror.protocol.CarLifeSession
+import com.carlife.mirror.protocol.SessionConfig
+import com.carlife.mirror.protocol.CarLifeState
+import com.carlife.mirror.protocol.PhoneThermal
+import com.carlife.mirror.audio.DesktopAudioState
+import com.carlife.mirror.input.CarKeyRouter
+import com.carlife.mirror.mirror.MirrorHostLink
+import com.carlife.mirror.mirror.MirrorSourceConnector
 import com.carlife.mirror.aa.DesktopNavHints
 import com.carlife.mirror.aa.AaPrefs
 import com.carlife.mirror.aa.AaState
@@ -37,7 +48,7 @@ import com.carlife.mirror.aa.RefDecoder
 import com.carlife.mirror.aa.VideoGeometry
 import com.carlife.mirror.root.DelegatedDesktopAccess
 import com.carlife.mirror.audio.DesktopAudioCapture
-import com.carlife.mirror.root.DesktopAudioState
+import com.carlife.mirror.audio.DesktopAudioState
 import com.carlife.mirror.root.DesktopFailure
 import com.carlife.mirror.audio.DesktopMusicPlayback
 import com.carlife.mirror.root.DesktopRecoveryPolicy

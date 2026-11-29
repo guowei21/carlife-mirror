@@ -1,5 +1,7 @@
 package com.carlife.mirror
 
+import com.carlife.mirror.protocol.AppLog
+
 import android.content.Intent
 import android.os.ParcelFileDescriptor
 import java.net.InetSocketAddress

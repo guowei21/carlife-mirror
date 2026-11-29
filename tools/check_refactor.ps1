@@ -111,6 +111,19 @@ foreach ($f in Get-ChildItem $aidl -Recurse -File -Filter '*.aidl') {
 }
 Ok 'AIDL 检查完成'
 
+# 8) import 指向的包必须是该类型真正所在的包（本轮 CI 里 DesktopAudioState 被错写成 root. 就是这么来的）
+foreach ($f in $sources) {
+  $text = [System.IO.File]::ReadAllText($f.FullName, $enc)
+  foreach ($m in [regex]::Matches($text, '(?m)^import\s+(com\.carlife\.mirror(?:\.[a-z]+)*)\.([A-Za-z0-9_]+)\s*$')) {
+    $pkg = $m.Groups[1].Value
+    $name = $m.Groups[2].Value
+    if (-not $map.ContainsKey($name)) { continue }
+    $real = $map[$name]
+    if ($real -ne $pkg) { Fail "import 包写错: $($f.Name) 里 import $pkg.$name，实际在 $real" }
+  }
+}
+Ok 'import 包归属检查完成'
+
 Write-Output ''
 if ($problems -eq 0) { Write-Output '== 静态核验通过 ==' } else { Write-Output "== 静态核验 $problems 个问题 ==" }
 exit $problems

@@ -29,6 +29,29 @@ object RootAutoActivator {
         }, "root-auto-boot").start()
     }
 
+    /** 只刷后台白名单，不跑激活。KeepaliveService 启动时用。 */
+    fun applyWhitelistAsync(ctx: Context) {
+        Thread({
+            runCatching {
+                val pkg = ctx.packageName
+                val cmd = "dumpsys deviceidle whitelist +$pkg >/dev/null 2>&1 || true; " +
+                    "cmd appops set $pkg RUN_IN_BACKGROUND allow >/dev/null 2>&1 || true; " +
+                    "cmd appops set $pkg RUN_ANY_IN_BACKGROUND allow >/dev/null 2>&1 || true; " +
+                    "cmd appops set $pkg START_FOREGROUND allow >/dev/null 2>&1 || true; " +
+                    "am set-standby-bucket $pkg active >/dev/null 2>&1 || true"
+                RootShell.run(cmd, 15_000)
+            }
+        }, "root-auto-whitelist").start()
+    }
+
+    /** 立即激活一次，跳过去重标记（服务被系统粘性重启时用）。 */
+    fun dispatchDirectlyAsync(ctx: Context, why: String) {
+        Thread({
+            doneThisProcess = false
+            dispatch(ctx, why)
+        }, "root-auto-direct").start()
+    }
+
     /** 桥接发现权限不在了：立刻补一次（用户刚插上车机，宁可多一次 su）。 */
     fun onBridgeNeedsActivation(ctx: Context) {
         Thread({ dispatch(ctx, "bridge") }, "root-auto-bridge").start()

@@ -3,6 +3,7 @@ package com.carlife.mirror.protocol
 import android.content.Context
 import android.content.res.Configuration
 import com.carlife.mirror.ui.UiPrefs
+import com.carlife.mirror.R
 
 /**
  * Тема интерфейса: «system» (по умолчанию, следует системе), «light», «medium» (нейтральная тёмно-серая), «dark».
