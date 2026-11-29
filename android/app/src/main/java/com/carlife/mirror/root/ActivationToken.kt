@@ -62,7 +62,7 @@ class ActivationToken(context: Context) {
         return value
     }
 
-    private companion object {
+    companion object {
         const val PREFS = "headswap_activation"
         const val KEY = "token"
         const val TOKEN_BYTES = 16

@@ -31,7 +31,7 @@ class AccessInstrumentation : Instrumentation() {
     }
 
     override fun onStart() {
-        val token = args.getString(TOKEN_ARGUMENT)
+        val token = args.getString(ActivationToken.TOKEN_ARGUMENT)
         val ctx = targetContext
         val expected = runCatching { ActivationToken(ctx).current() }.getOrNull()
         if (expected == null || token == null || token != expected) {
