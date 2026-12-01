@@ -1,93 +1,155 @@
 package com.carlife.mirror.root
 
-
+import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.Application
 import android.app.Instrumentation
 import android.app.UiAutomation
-import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
-
-import android.os.SystemClock
+import android.os.Process
+import androidx.annotation.Keep
 import com.carlife.mirror.protocol.AppLog
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 /**
- * `am instrument` 一次性提权入口（保留自原 `DelegatedDesktopInstrumentation`，砍到只做必要的事）。
+ * `am instrument` 长期提权入口（按原版 `DelegatedDesktopInstrumentation` 的租约协议，砍掉副屏/桌面依赖）。
  *
- * 为什么还需要它：主屏镜像里的"抓屏 + 触摸"在 root 宿主里做，但**音频回录与媒体元数据**必须是主进程的
- * 权限（`CAPTURE_AUDIO_OUTPUT`、`MODIFY_AUDIO_ROUTING`、`MEDIA_CONTENT_CONTROL`、`INJECT_EVENTS`），
- * 只有 `UiAutomation` 的 adoption 能在不改系统的情况下给到。
- *
- * 判定：token 必须与磁盘上的激活 token 一致，核对在 adopt 之前 —— 不做这一步等于把 adopt 开放给任何
- * 能调 `am instrument` 的进程。
+ * 关键规则（实机验证过，绝不能改）：
+ * 1. `token` 必须在建立 `UiAutomation` 之前以常量时间核对。
+ * 2. 不能在 `onStart()` 里调 `finish()` 退出 —— `am instrument` 一旦收到 `finish()` 会立刻
+ *    `force-stop` 目标应用，adopted 的四项系统权限瞬间清零！必须用 [CountDownLatch] 阻塞，
+ *    让 `ManualAccessLauncher` 读完 `sendStatus(0)` 后强杀 `am` CLI 进程（只杀 CLI，不杀 App）。
+ * 3. `getUiAutomation(...)` 必须带上 `FLAG_DONT_USE_ACCESSIBILITY or FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES`，
+ *    否则会压制我们自己的 `KnobAccessibilityService`。
  */
+@Keep
 class AccessInstrumentation : Instrumentation() {
-    private var args: Bundle = Bundle()
+    private var requestAudio = false
+    private var token: String? = null
 
     override fun onCreate(arguments: Bundle?) {
-        args = arguments ?: Bundle()
         super.onCreate(arguments)
+        requestAudio = "true".equals(arguments?.getString(ActivationToken.AUDIO_ARGUMENT), ignoreCase = true)
+        token = arguments?.getString(ActivationToken.TOKEN_ARGUMENT)
         start()
     }
 
     override fun onStart() {
-        val token = args.getString(ActivationToken.TOKEN_ARGUMENT)
         val ctx = targetContext
-        val expected = runCatching { ActivationToken(ctx).current() }.getOrNull()
-        if (expected == null || token == null || token != expected) {
-            super.sendStatus(2, Bundle().apply { putString(REPORT_KEY, "token 不匹配，拒绝提权") })
-            super.finish(2, Bundle())
+        if (!ActivationToken(ctx).matches(token)) {
+            reject("激活令牌不匹配")
             return
         }
-        val result = Bundle()
+        token = null
+        activate()
+    }
+
+    private fun reject(reason: String) {
+        val result = Bundle().apply {
+            putString("headswap_access", "failed")
+            putString("headswap_access_error", reason)
+        }
         try {
-            adoptPermissions(ctx)
-            DelegatedDesktopAccess.activatedViaRoot = false
+            finish(Activity.RESULT_CANCELED, result)
+        } catch (_: Throwable) {
+            Process.killProcess(Process.myPid())
+        }
+    }
+
+    @SuppressLint("WrongConstant")
+    private fun activate() {
+        val context = targetContext
+        val stop = CountDownLatch(1)
+        activeLatch.getAndSet(stop)?.countDown()
+
+        var automation: UiAutomation? = null
+        var adoptedHere = false
+        var ready = false
+        var failureReason: String? = null
+        try {
+            check(Application.getProcessName() == context.packageName) { "必须在主进程激活" }
+            automation = checkNotNull(
+                getUiAutomation(
+                    UiAutomation.FLAG_DONT_USE_ACCESSIBILITY or
+                        UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES,
+                ),
+            )
+            automation.adoptShellPermissionIdentity(*PERMISSIONS.toTypedArray())
+            adoptedHere = true
             DelegatedDesktopAccess.markAdopted()
-            result.putString(REPORT_KEY, "ready uid=${android.os.Process.myUid()} sdk=${Build.VERSION.SDK_INT}")
-            AppLog.init(ctx)
-            AppLog.i("ACTIVATE 提权完成，主进程保持常驻", true)
-            // 激活后立刻尝试把 root 宿主拉起来，会话就不必等第一次镜像请求。
-            com.carlife.mirror.mirror.MirrorHostLauncher.ensureStarted(ctx, 12_000)
-            KeepaliveService.sync(ctx)
-            super.sendStatus(1, result)
-        } catch (e: Exception) {
-            result.putString(REPORT_KEY, "提权失败: ${e.javaClass.simpleName}: ${e.message}")
-            AppLog.e("ACTIVATE 提权失败", e)
-            super.sendStatus(2, result)
+            AppLog.init(context)
+
+            val mediaOk = context.checkSelfPermission(DelegatedDesktopAccess.MEDIA_CONTENT_CONTROL) == PackageManager.PERMISSION_GRANTED
+            val audioOk = context.checkSelfPermission(DelegatedDesktopAccess.CAPTURE_AUDIO_OUTPUT) == PackageManager.PERMISSION_GRANTED &&
+                context.checkSelfPermission(DelegatedDesktopAccess.MODIFY_AUDIO_ROUTING) == PackageManager.PERMISSION_GRANTED
+            check(mediaOk) { "系统未授予 MEDIA_CONTENT_CONTROL" }
+            check(!requestAudio || audioOk) { "系统未授予音频采集权限" }
+
+            ready = true
+            AppLog.i("ACTIVATE adopt ${PERMISSIONS.size} 项权限，长驻持有中 uid=${Process.myUid()} pid=${Process.myPid()}", true)
+
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                runCatching { KeepaliveService.sync(context) }
+                if (RootAutoActivator.consumePendingUsbResume(context)) {
+                    runCatching { com.carlife.mirror.ui.Actions.resumeAttachedUsbIfPermitted(context) }
+                }
+            }
+
+            // 按 ManualAccessPolicy.ReadyOutput 协议回传 status code=0
+            runCatching {
+                sendStatus(
+                    0,
+                    Bundle().apply {
+                        putString("headswap_access", "ready")
+                        putString("headswap_pid", Process.myPid().toString())
+                        putString("headswap_media_control", mediaOk.toString())
+                        putString("headswap_playback_audio", (requestAudio && audioOk).toString())
+                    },
+                )
+            }
+
+            // 阻塞保活，绝不提前 finish()
+            while (!stop.await(5, TimeUnit.SECONDS)) {
+                val stillMedia = context.checkSelfPermission(DelegatedDesktopAccess.MEDIA_CONTENT_CONTROL) == PackageManager.PERMISSION_GRANTED
+                if (!stillMedia) break
+            }
+        } catch (error: Throwable) {
+            if (error is InterruptedException) Thread.currentThread().interrupt()
+            failureReason = "${error.javaClass.simpleName}: ${error.message}".take(300)
+            AppLog.e("ACTIVATE 提权中断", error)
+        } finally {
+            activeLatch.compareAndSet(stop, null)
+            if (adoptedHere) runCatching { automation?.dropShellPermissionIdentity() }
+            val result = Bundle().apply {
+                failureReason?.let {
+                    putString("headswap_access", "failed")
+                    putString("headswap_access_error", it)
+                }
+            }
+            try {
+                finish(if (ready && failureReason == null) Activity.RESULT_OK else Activity.RESULT_CANCELED, result)
+            } catch (_: Throwable) {
+                Process.killProcess(Process.myPid())
+            }
         }
-        super.finish(Activity.RESULT_OK, result)
-    }
-
-    /** 只 adopt 主进程真正需要的四项；不碰显示、不碰任务管理。 */
-    private fun adoptPermissions(ctx: Context) {
-        val automation: UiAutomation = uiAutomation
-        for (permission in PERMISSIONS) {
-            runCatching { automation.adoptShellPermissionIdentity(permission) }
-                .onFailure { AppLog.i("ACTIVATE adopt $permission 失败: ${it.javaClass.simpleName}", false) }
-        }
-        // adopt 是"就近身份"式：一次 adopt 多个后必须整批归还，这里不归还 —— 主进程要长期持有。
-        AppLog.i("ACTIVATE adopt ${PERMISSIONS.size} 项权限", false)
-        ctx.getExternalFilesDir(null) // 触发存储目录创建，日志要写这里
-    }
-
-
-    override fun onDestroy() {
-        AppLog.i("ACTIVATE instrumentation 结束（主进程继续运行）", false)
-        super.onDestroy()
     }
 
     companion object {
-        const val REPORT_KEY = "carlife_mirror_activation"
-        /** 主进程要长期持有的四项隐藏权限。 */
+        private val activeLatch = AtomicReference<CountDownLatch?>(null)
+
         val PERMISSIONS = listOf(
-            "android.permission.CAPTURE_AUDIO_OUTPUT",
-            "android.permission.MODIFY_AUDIO_ROUTING",
-            "android.permission.MEDIA_CONTENT_CONTROL",
-            "android.permission.INJECT_EVENTS",
+            DelegatedDesktopAccess.CAPTURE_AUDIO_OUTPUT,
+            DelegatedDesktopAccess.MODIFY_AUDIO_ROUTING,
+            DelegatedDesktopAccess.MEDIA_CONTENT_CONTROL,
+            DelegatedDesktopAccess.INJECT_EVENTS,
         )
 
-        /** 兼容旧调用点：`long` 意义上的"激活是否就绪"报告。 */
-        fun describe(): String = "sdk=${Build.VERSION.SDK_INT} uptime=${SystemClock.elapsedRealtime()}"
+        fun stopLease() {
+            activeLatch.getAndSet(null)?.countDown()
+        }
     }
 }

@@ -44,8 +44,7 @@ watchdog_loop() {
 
     cur_pid="$(first_pid "$PKG")"
     need_check=0
-    if [ -z "$cur_pid" ] || [ "$cur_pid" != "$last_pid" ]; then need_check=1; fi
-
+    if [ -z "$cur_pid" ] || [ "$cur_pid" != "$last_pid" ] || [ $((ticks % 4)) -eq 0 ]; then need_check=1; fi
     if [ "$need_check" -eq 1 ]; then
       sleep 2
       st="$(query_status "$PKG" || true)"

@@ -10,10 +10,10 @@ import com.carlife.mirror.protocol.AppLog
 import com.carlife.mirror.root.RootHostPolicy
 
 /**
- * 主进程侧的宿主句柄：接 binder、等连接、建镜像、送触摸/按键。
+ * 主进程侧的宿主句柄：接 binder、等连接、建镜像、送触摸/按键、调主屏显示/唤醒。
  *
- * 宿主一个进程一套（root 常驻，脱离应用 cgroup）：应用进程被杀重启后宿主仍在，
- * 重连只是重新 `createMirror`；应用真的退出时宿主自己收尾（见 MirrorHostMain 的 death recipient）。
+ * 宿主由 KSU 模块以 uid 0 拉起（脱离应用 cgroup）：应用进程就算本身没有 root 权限，
+ * 也能通过这里的 AIDL 接口让宿主完成 `wm size` / `wm density` / `user_rotation` / `stayon`。
  */
 internal object MirrorHostLink {
     private val client = Binder()
@@ -84,12 +84,35 @@ internal object MirrorHostLink {
         }.getOrElse { false }
     }
 
+    fun injectLogicalTap(x: Float, y: Float, screenW: Int, screenH: Int): Boolean {
+        val h = live() ?: return false
+        return runCatching {
+            h.injectLogicalTap(x, y, screenW, screenH)
+            true
+        }.getOrElse { false }
+    }
+
     fun sendKey(keycode: Int): Boolean {
         val h = live() ?: return false
         return runCatching {
             h.sendKey(keycode)
             true
         }.getOrElse { false }
+    }
+
+    fun applyDisplay(outW: Int, outH: Int, density: Int, userRotation: Int, keepAwake: Boolean, pkg: String): Boolean? {
+        val h = live() ?: return null
+        return runCatching { h.applyDisplay(outW, outH, density, userRotation, keepAwake, pkg) }.getOrNull()
+    }
+
+    fun restoreDisplay(): Boolean? {
+        val h = live() ?: return null
+        return runCatching { h.restoreDisplay() }.getOrNull()
+    }
+
+    fun wakeDisplay(): Boolean {
+        val h = live() ?: return false
+        return runCatching { h.wakeDisplay(); true }.getOrDefault(false)
     }
 
     fun logStatus() {
@@ -101,7 +124,7 @@ internal object MirrorHostLink {
     }
 }
 
-/** 拉起宿主：root 可用时直接用 su；不可用时由激活流程（ksu 模块 / am instrument）负责。 */
+/** 拉起宿主：root 可用时直接用 su；不可用时依赖 KSU 模块或 PC/adb 激活拉起。 */
 internal object MirrorHostLauncher {
     @Volatile private var starting = false
 

@@ -1,6 +1,9 @@
 package com.carlife.mirror.mirror
 
 import android.content.Context
+import android.hardware.display.DisplayManager
+import android.view.Display
+import com.carlife.mirror.input.DisplayRotationMath
 import com.carlife.mirror.protocol.AppLog
 import com.carlife.mirror.root.MirrorPrefs
 import com.carlife.mirror.root.RootShell
@@ -8,39 +11,45 @@ import com.carlife.mirror.root.RootShell
 /**
  * 主屏分辨率/横屏/防休眠的开关（方案 §3.3.B）。
  *
- * 全部走一次 `su -c`（一条脚本）：su 管理器只在第一次问权限，逐条调用会反复弹窗。
- * 断线还原与拆分开关都在 [MirrorPrefs]；`wm size reset` 是唯一可靠的还原方式。
+ * 优先走 uid 0 宿主 [MirrorHostLink] 执行（这样 App 本身在 KSU 里未授 root 照样稳稳生效）；
+ * 仅当宿主未连接时才回退 `RootShell.run`。
  *
- * 尺寸约定：内容帧是横屏 [outW] × [outH]；`wm size` 用的是**自然方向**的尺寸，
- * 所以传长边×短边，再由 `user_rotation` 把逻辑方向摆成横屏。
+ * 尺寸约定：`wm size` 用物理面板自然方向（如小米 12X 竖屏 1080×2400，1280×720 横屏时必须传
+ * `720×1280`，再设 `user_rotation=1/3` 才能变真横屏 1280×720）。
  */
 internal object DisplayTweaker {
-    /** 连上车机后套用车机分辨率 + 横屏 + 防休眠。返回 false 表示 root 不可用。 */
     fun applyForCar(context: Context, outW: Int, outH: Int, density: Int, userRotation: Int, keepAwake: Boolean): Boolean {
         if (outW < 320 || outH < 240) {
             AppLog.i("DISPLAY 目标几何异常 ${outW}x$outH，跳过切换", true)
             return false
         }
-        val longSide = maxOf(outW, outH)
-        val shortSide = minOf(outW, outH)
-        val dpi = density.coerceIn(120, 640)
         val rot = if (userRotation == 3) 3 else 1
+        val dpi = density.coerceIn(120, 640)
+        val viaHost = MirrorHostLink.applyDisplay(outW, outH, dpi, rot, keepAwake, context.packageName)
+        if (viaHost != null) {
+            AppLog.i("DISPLAY 切换(宿主) ${outW}x${outH}@${dpi}dpi rot=$rot keepAwake=$keepAwake ok=$viaHost", true)
+            if (viaHost) MirrorPrefs(context).lastGeometry = "${outW}x${outH}@$dpi rot=$rot"
+            return viaHost
+        }
+
+        val (pw, ph) = physicalPanelSize(context)
+        val (wmW, wmH) = DisplayRotationMath.wmSizeForNaturalPanel(pw, ph, outW, outH)
         val script = buildString {
-            append("wm size ${longSide}x${shortSide}; ")
+            append("wm size ${wmW}x${wmH}; ")
             append("wm density $dpi; ")
             append("settings put system accelerometer_rotation 0; ")
-            append("settings put system user_rotation $rot; ")
+            append("settings put system user_rotation $rot")
             if (keepAwake) {
-                append("svc power stayon usb; ")
-                append("settings put system screen_off_timeout 2147483647; ")
-                append("dumpsys deviceidle whitelist +").append(context.packageName).append("; ")
-                append("am set-standby-bucket ").append(context.packageName).append(" active")
+                append("; svc power stayon true")
+                append("; settings put system screen_off_timeout 2147483647")
+                append("; dumpsys deviceidle whitelist +").append(context.packageName)
+                append("; am set-standby-bucket ").append(context.packageName).append(" active")
             }
         }
         val r = RootShell.run(script, 20_000)
         val ok = r.exitCode == 0
         AppLog.i(
-            "DISPLAY 切换 ${longSide}x${shortSide}@${dpi}dpi rot=$rot keepAwake=$keepAwake: " +
+            "DISPLAY 切换(su) ${wmW}x${wmH}@${dpi}dpi rot=$rot (panel=${pw}x${ph}): " +
                 "${RootShell.describe(r)}" + if (ok) "" else "（失败，保持原状）",
             true,
         )
@@ -48,17 +57,32 @@ internal object DisplayTweaker {
         return ok
     }
 
-    /** 断开后还原：分辨率、密度、自动旋转。 */
     fun restore(context: Context): Boolean {
-        val r = RootShell.run("wm size reset; wm density reset; settings put system accelerometer_rotation 1", 15_000)
+        val viaHost = MirrorHostLink.restoreDisplay()
+        if (viaHost != null) {
+            AppLog.i("DISPLAY 还原(宿主) ok=$viaHost", true)
+            if (viaHost) MirrorPrefs(context).lastGeometry = null
+            return viaHost
+        }
+        val r = RootShell.run(
+            "wm size reset; wm density reset; settings put system user_rotation 0; settings put system accelerometer_rotation 1",
+            15_000,
+        )
         val ok = r.exitCode == 0
-        AppLog.i("DISPLAY 还原手机原始分辨率/密度/自动旋转: ${RootShell.describe(r)}", true)
+        AppLog.i("DISPLAY 还原(su): ${RootShell.describe(r)}", true)
         if (ok) MirrorPrefs(context).lastGeometry = null
         return ok
     }
 
-    /** 车机握手要求唤醒时调用：熄屏状态下逻辑屏被叫醒，镜像才有内容。 */
     fun wake(context: Context) {
-        runCatching { RootShell.run("input keyevent 224", 8_000) } // KEYCODE_WAKEUP
+        if (!MirrorHostLink.wakeDisplay()) {
+            runCatching { RootShell.run("input keyevent 224", 8_000) }
+        }
     }
+
+    private fun physicalPanelSize(context: Context): Pair<Int, Int> = runCatching {
+        val dm = context.getSystemService(DisplayManager::class.java)
+        val mode = dm.getDisplay(Display.DEFAULT_DISPLAY).mode
+        mode.physicalWidth to mode.physicalHeight
+    }.getOrDefault(1080 to 2400)
 }

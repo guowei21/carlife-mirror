@@ -208,11 +208,12 @@ class MirrorHostMain private constructor(private val args: RootHostPolicy.Args) 
             if (pointerIds.size > UinputTouchEvents.MAX_SLOTS) return
             val mir = synchronized(this@MirrorHostMain) { mirrors.values.firstOrNull() } ?: return
             val rot = rotation()
+            val (lw, lh) = logicalSize()
             val mappedX = FloatArray(xs.size)
             val mappedY = FloatArray(ys.size)
             for (i in xs.indices) {
                 val (px, py) = DisplayRotationMath.map(
-                    xs[i], ys[i], mir.contentW, mir.contentH, devices.width, devices.height, rot,
+                    xs[i], ys[i], mir.contentW, mir.contentH, devices.width, devices.height, rot, lw, lh,
                 )
                 mappedX[i] = px
                 mappedY[i] = py
@@ -220,6 +221,24 @@ class MirrorHostMain private constructor(private val args: RootHostPolicy.Args) 
             val triplets = devices.events.convert(action, actionIndex, pointerIds, mappedX, mappedY, devices.width, devices.height)
             if (triplets.isEmpty()) return
             runCatching { devices.inject(triplets) }.onFailure { lastError = it.describe() }
+        }
+
+        override fun injectLogicalTap(x: Float, y: Float, screenW: Int, screenH: Int) {
+            requireApp()
+            val devices = synchronized(this@MirrorHostMain) { touch } ?: return
+            if (screenW <= 1 || screenH <= 1) return
+            val rot = rotation()
+            val (lw, lh) = logicalSize()
+            val (px, py) = DisplayRotationMath.map(x, y, screenW, screenH, devices.width, devices.height, rot, lw, lh)
+            val ids = intArrayOf(0)
+            val mxs = floatArrayOf(px)
+            val mys = floatArrayOf(py)
+            runCatching {
+                val down = devices.events.convert(0, 0, ids, mxs, mys, devices.width, devices.height) // ACTION_DOWN=0
+                if (down.isNotEmpty()) devices.inject(down)
+                val up = devices.events.convert(1, 0, ids, mxs, mys, devices.width, devices.height)   // ACTION_UP=1
+                if (up.isNotEmpty()) devices.inject(up)
+            }.onFailure { lastError = it.describe() }
         }
 
         override fun sendKey(keycode: Int) {
@@ -232,6 +251,57 @@ class MirrorHostMain private constructor(private val args: RootHostPolicy.Args) 
                 if (p.exitValue() != 0) lastError = "input keyevent $keycode 退出码 ${p.exitValue()}"
             }.onFailure { lastError = it.describe() }
         }
+
+        override fun applyDisplay(outW: Int, outH: Int, density: Int, userRotation: Int, keepAwake: Boolean, pkg: String): Boolean {
+            requireApp()
+            if (outW < 320 || outH < 240) return false
+            val (pw, ph) = panelSize()
+            val (wmW, wmH) = DisplayRotationMath.wmSizeForNaturalPanel(pw, ph, outW, outH)
+            val dpi = density.coerceIn(120, 640)
+            val rot = if (userRotation == 3) 3 else 1
+            val script = buildString {
+                append("wm size ${wmW}x${wmH}; ")
+                append("wm density $dpi; ")
+                append("settings put system accelerometer_rotation 0; ")
+                append("settings put system user_rotation $rot")
+                if (keepAwake) {
+                    append("; svc power stayon true")
+                    append("; settings put system screen_off_timeout 2147483647")
+                    if (pkg.isNotEmpty()) {
+                        append("; dumpsys deviceidle whitelist +$pkg")
+                        append("; am set-standby-bucket $pkg active")
+                    }
+                }
+            }
+            val ok = execShell(script)
+            note("applyDisplay ${wmW}x${wmH}@${dpi}dpi rot=$rot (panel=${pw}x${ph}) ok=$ok")
+            return ok
+        }
+
+        override fun restoreDisplay(): Boolean {
+            requireApp()
+            val ok = execShell("wm size reset; wm density reset; settings put system user_rotation 0; settings put system accelerometer_rotation 1")
+            note("restoreDisplay ok=$ok")
+            return ok
+        }
+
+        override fun wakeDisplay() {
+            requireApp()
+            execShell("input keyevent 224")
+        }
+    }
+
+    private fun execShell(cmd: String): Boolean = runCatching {
+        val p = ProcessBuilder("/system/bin/sh", "-c", cmd).redirectErrorStream(true).start()
+        val out = p.inputStream.bufferedReader().use { it.readText() }.trim()
+        p.waitFor()
+        if (p.exitValue() != 0) {
+            lastError = "sh exit=${p.exitValue()} $out".take(200)
+            false
+        } else true
+    }.getOrElse {
+        lastError = it.describe()
+        false
     }
 
     // ---------- 路径 1：SurfaceControl 直接镜像主屏 ----------

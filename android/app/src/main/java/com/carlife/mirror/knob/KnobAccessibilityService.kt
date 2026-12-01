@@ -1,18 +1,21 @@
 package com.carlife.mirror.knob
 
 import android.accessibilityservice.AccessibilityService
+import android.graphics.Point
 import android.graphics.Rect
+import android.hardware.display.DisplayManager
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.Display
+import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
-import com.carlife.mirror.input.DisplayRotationMath
 import com.carlife.mirror.mirror.MirrorHostLink
 import com.carlife.mirror.protocol.AppLog
 import com.carlife.mirror.root.MirrorPrefs
-import android.view.MotionEvent
-import android.view.KeyEvent
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * 旋钮焦点框（方案 §3.3.D）：车机旋钮/四向/OK 驱动的无障碍焦点高亮。
@@ -59,51 +62,78 @@ class KnobAccessibilityService : AccessibilityService() {
 
     // --- 由 CarKeyRouter / 连接器调用（主线程） ---
 
-    /** 旋转一步；返回 true 表示焦点框接管了这次旋转。 */
-    fun rotate(delta: Int): Boolean {
-        if (!collect()) return false
+    /** 旋转一步；返回 true 表示焦点框接管了这次旋转。可从任意线程调用，内部切主线程操作叠加层。 */
+    fun rotate(delta: Int): Boolean = onMainSync(false) {
+        if (!collect()) return@onMainSync false
         focus = if (focus < 0) {
             if (delta >= 0) 0 else nodes.size - 1
         } else {
             KnobFocusNav.next(nodes.size, focus, delta)
         }
         paint()
-        return true
+        true
     }
 
     /** 四向拨杆；dx/dy 取 -1/0/1。 */
-    fun move(dx: Int, dy: Int): Boolean {
-        if (!collect()) return false
+    fun move(dx: Int, dy: Int): Boolean = onMainSync(false) {
+        if (!collect()) return@onMainSync false
         val to = if (focus < 0) 0 else KnobFocusNav.direction(nodes.map { it.second }, focus, dx, dy)
-        if (to < 0) return true
+        if (to < 0) return@onMainSync true
         focus = to
         paint()
-        return true
+        true
     }
 
-    /** OK：先无障碍点击，不行就 uinput 打点。 */
-    fun ok(): Boolean {
-        if (!collect() || focus !in nodes.indices) return false
+    /** OK：先无障碍点击，不行就按当前主屏逻辑坐标通过宿主 uinput 打点。 */
+    fun ok(): Boolean = onMainSync(false) {
+        if (!collect() || focus !in nodes.indices) return@onMainSync false
         val (node, rect) = nodes[focus]
         lastActionAt = SystemClock.elapsedRealtime()
         val clicked = runCatching { node.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false)
         if (!clicked) {
-            AppLog.i("KNOB 节点不响应 ACTION_CLICK，回退 uinput 打点 ${rect.cx},${rect.cy}", false)
-            val cx = (rect.cx).toFloat()
-            val cy = (rect.cy).toFloat()
-            MirrorHostLink.injectTouch(MotionEvent.ACTION_DOWN, 0, intArrayOf(0), floatArrayOf(cx), floatArrayOf(cy))
-            MirrorHostLink.injectTouch(MotionEvent.ACTION_UP, 0, intArrayOf(0), floatArrayOf(cx), floatArrayOf(cy))
+            val (sw, sh) = logicalScreenSize()
+            AppLog.i("KNOB 节点不响应 ACTION_CLICK，回退逻辑打点 ${rect.cx},${rect.cy} (${sw}x$sh)", false)
+            if (sw > 1 && sh > 1) {
+                MirrorHostLink.injectLogicalTap(rect.cx.toFloat(), rect.cy.toFloat(), sw, sh)
+            }
         }
         dismiss()
-        return true
+        true
     }
 
-    /** 返回键：让系统返回并收起焦点框。 */
+    /** 返回键：收起焦点框并向系统发送返回键。 */
     fun back(): Boolean {
-        dismiss()
+        dismissAsync()
         return runCatching { MirrorHostLink.sendKey(KeyEvent.KEYCODE_BACK) }.getOrDefault(false)
     }
 
+    /** 非主线程安全收起焦点框（触摸按下时调用）。 */
+    fun dismissAsync() {
+        if (Looper.myLooper() == Looper.getMainLooper()) dismiss() else main.post { dismiss() }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun logicalScreenSize(): Pair<Int, Int> = runCatching {
+        val d = getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY) ?: return@runCatching 0 to 0
+        val pt = Point()
+        d.getRealSize(pt)
+        pt.x to pt.y
+    }.getOrDefault(0 to 0)
+
+    private inline fun <T> onMainSync(default: T, crossinline block: () -> T): T {
+        if (Looper.myLooper() == Looper.getMainLooper()) return runCatching { block() }.getOrDefault(default)
+        val latch = CountDownLatch(1)
+        var out: T = default
+        if (!main.post {
+                out = runCatching { block() }.getOrDefault(default)
+                latch.countDown()
+            }
+        ) {
+            return default
+        }
+        latch.await(500, TimeUnit.MILLISECONDS)
+        return out
+    }
     private fun collect(): Boolean {
         val root = runCatching { rootInActiveWindow }.getOrNull() ?: return false
         val found = ArrayList<Pair<AccessibilityNodeInfo, KnobFocusNav.Node>>()

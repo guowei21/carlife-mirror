@@ -54,6 +54,9 @@ internal class MirrorSourceConnector(
     }
     private val lifetime = Binder()
     private val touch = MainTouchRouter { action, actionIndex, ids, xs, ys ->
+        if (action == android.view.MotionEvent.ACTION_DOWN) {
+            com.carlife.mirror.knob.KnobAccessibilityService.instance?.dismissAsync()
+        }
         MirrorHostLink.injectTouch(action, actionIndex, ids, xs, ys)
     }
 
@@ -61,10 +64,10 @@ internal class MirrorSourceConnector(
     @Volatile private var generation = 0L
     @Volatile private var firstFrame = false
     @Volatile private var established = false
+    @Volatile private var hostRequired = false
     @Volatile private var appliedGeometry: String? = null
 
-    override val isTerminated: Boolean get() = stopping.get() || failed.get() || MirrorHostLink.connected.not()
-
+    override val isTerminated: Boolean get() = stopping.get() || failed.get() || (hostRequired && !MirrorHostLink.connected)
     override fun start() {
         if (!started.compareAndSet(false, true) || stopping.get()) return
         DexState.error = null
@@ -80,7 +83,7 @@ internal class MirrorSourceConnector(
             try {
                 core.tick()
                 core.desktopVideoError?.let { fail(it) }
-                if (!MirrorHostLink.connected) fail(text(R.string.mirror_err_host_lost))
+                if (hostRequired && !MirrorHostLink.connected) fail(text(R.string.mirror_err_host_lost))
             } catch (e: Exception) {
                 fail(e.message ?: text(R.string.mirror_err_generic))
             }
@@ -94,6 +97,7 @@ internal class MirrorSourceConnector(
         try {
             check(MirrorHostLauncher.ensureStarted(app, HOST_WAIT_MS)) { text(R.string.mirror_err_host_unavailable) }
             check(!stopping.get()) { text(R.string.mirror_err_stopped) }
+            hostRequired = true
             // 分辨率/横屏比抓屏更早生效，车机才看到满屏而不是带黑边的竖屏。
             applyDisplayIfNeeded(input.width, input.height)
             val id = MirrorHostLink.createMirror(input.surface, lifetime, input.width, input.height)

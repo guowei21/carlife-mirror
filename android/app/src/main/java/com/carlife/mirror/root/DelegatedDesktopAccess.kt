@@ -6,10 +6,11 @@ import com.carlife.mirror.mirror.MirrorHostLink
 import com.carlife.mirror.protocol.AppLog
 
 /**
- * 全局准入闸门：主屏镜像需要"主进程执行了权限 adoption"或"root 可用"。
- *
- * 与原 `DelegatedDesktopAccess` 的区别：不再有 VirtualDevice / uinput 宿主 / 副屏权限这些概念，
- * 只剩四项 adoption 权限 + 一个 root 标记 + 宿主是否接上。
+ * 全局准入闸门：
+ * 1. `core_granted`：主进程真实持有的系统权限数（通过 `am instrument` adopt 或 system priv-app 获得），
+ *    不再用 `ksuModuleActive`/`activatedViaRoot` 伪装成已有音频权限（实机曾导致 KSU 脚本误判 ready=true
+ *    从而跳过激活，4 项音频权限全为 0）。
+ * 2. `hostConnected`：uid 0 宿主 [MirrorHostLink] 已连接（抓屏 + uinput 触摸 + 显示控制都靠它）。
  */
 object DelegatedDesktopAccess {
     const val PROTOCOL = 1
@@ -20,7 +21,6 @@ object DelegatedDesktopAccess {
     const val MEDIA_CONTENT_CONTROL = "android.permission.MEDIA_CONTENT_CONTROL"
     const val INJECT_EVENTS = "android.permission.INJECT_EVENTS"
 
-    /** 主进程必须长期持有的四项（adoption 或 root 二选一）。 */
     val CORE = listOf(CAPTURE_AUDIO_OUTPUT, MODIFY_AUDIO_ROUTING, MEDIA_CONTENT_CONTROL, INJECT_EVENTS)
 
     enum class Status { READY, NOT_ACTIVATED, PERMISSIONS_MISSING }
@@ -33,36 +33,40 @@ object DelegatedDesktopAccess {
         val hostConnected: Boolean,
     )
 
-    /** KSU 模块通过 `content call --arg ksu` 置位；进程内状态，重启后由模块重新写。 */
     @Volatile var ksuModuleActive = false
-    /** 由 root 路径（su）激活过：权限靠 uid 0，而不是 adoption。 */
     @Volatile var activatedViaRoot = false
-    /** 本进程已经跑过 `am instrument` 的 adoption。 */
     @Volatile private var adopted = false
 
     fun markAdopted() { adopted = true }
 
     fun verify(ctx: Context): Verification {
         val granted = CORE.count { ctx.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
-        val viaRoot = activatedViaRoot || RootShell.available()
-        val ready = viaRoot || adopted || granted == CORE.size
+        val hostOk = MirrorHostLink.connected
+        val viaRoot = activatedViaRoot || hostOk || RootShell.available()
+        // 真正的就绪 = 核心权限已拿到（4/4，或者关闭了音频只缺音频时至少拿了 2/4）且宿主或 root 链路存在
+        val audioWanted = runCatching { DexPrefs(ctx).usbPlaybackAudio }.getOrDefault(true)
+        val permsOk = if (audioWanted) granted == CORE.size else granted >= 2 || adopted
+        val ready = permsOk && (hostOk || viaRoot)
         val status = when {
-            ready && granted == CORE.size -> Status.READY
             ready -> Status.READY
-            granted > 0 -> Status.PERMISSIONS_MISSING
+            granted > 0 || hostOk -> Status.PERMISSIONS_MISSING
             else -> Status.NOT_ACTIVATED
         }
-        return Verification(status, viaRoot, ksuModuleActive, granted, MirrorHostLink.connected)
+        return Verification(status, viaRoot, ksuModuleActive, granted, hostOk)
     }
 
-    fun isReady(ctx: Context): Boolean = verify(ctx).status == Status.READY
+    /** 音频/元数据/启动前检查：KSU 宿主接通 或 权限就绪（即使缺音频也能投屏，只影响音频）。 */
+    fun isReady(ctx: Context): Boolean {
+        val v = verify(ctx)
+        return v.status == Status.READY || v.hostConnected || v.viaRoot
+    }
 
     fun status(ctx: Context): String {
         val v = verify(ctx)
         return when (v.status) {
-            Status.READY -> "就绪（${if (v.viaRoot) "root" else "adoption"}，权限 ${v.grantedCore}/${CORE.size}，宿主${if (v.hostConnected) "已连接" else "未连接"}）"
-            Status.PERMISSIONS_MISSING -> "权限不足（${v.grantedCore}/${CORE.size}），请在设置里重新激活"
-            Status.NOT_ACTIVATED -> "未激活：需要 root 或执行一次激活"
+            Status.READY -> "就绪（权限 ${v.grantedCore}/${CORE.size}，宿主${if (v.hostConnected) "已连接" else "待拉起"}）"
+            Status.PERMISSIONS_MISSING -> "部分就绪（权限 ${v.grantedCore}/${CORE.size}，宿主${if (v.hostConnected) "已连接" else "未连接"}）"
+            Status.NOT_ACTIVATED -> "未激活：需要 KSU 模块或 root"
         }
     }
 

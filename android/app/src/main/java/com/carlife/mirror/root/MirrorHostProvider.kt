@@ -9,11 +9,10 @@ import android.os.Bundle
 import com.carlife.mirror.mirror.MirrorHostLink
 
 /**
- * root 宿主把 binder 交回主进程的通道（仿 Shizuku 的 ShizukuProvider）。
+ * root 宿主把 binder 交回主进程的通道，同时回应 KSU 模块的存活巡检 (`ksu_status`)。
  *
- * 只放行 uid 2000（shell / adbd）与 uid 0（su）；宿主本身已经用 `/proc/<pid>/cmdline`
- * 核对过我们的进程身份，所以这里不再重复验证 token。
- * `authority = <applicationId>.mirrorhost`，与 [RootHostPolicy.AUTHORITY_SUFFIX] 一致。
+ * 注意：绝不能在 `ksu_status` 里伪造 `ready=true` —— 必须真实回报 `host_connected` 和 `core_granted`，
+ * KSU 模块才能知道什么时候该跑 `ManualAccessLauncher` 补权限和拉宿主。
  */
 class MirrorHostProvider : ContentProvider() {
     override fun onCreate() = true
@@ -26,18 +25,19 @@ class MirrorHostProvider : ContentProvider() {
         if (method == METHOD_STATUS) {
             if ("ksu" == arg) {
                 DelegatedDesktopAccess.ksuModuleActive = true
-                DelegatedDesktopAccess.activatedViaRoot = true
                 if (DelegatedDesktopAccess.isReady(ctx) && DexPrefs(ctx).backgroundKeepalive) {
                     runCatching { KeepaliveService.sync(ctx) }
                 }
             }
             val v = DelegatedDesktopAccess.verify(ctx)
+            // 给 KSU watchdog 看的严格 ready：必须同时满足权限就绪 + root 宿主在线
+            val strictReady = v.status == DelegatedDesktopAccess.Status.READY && v.hostConnected
             return Bundle().apply {
-                putBoolean("ready", v.status == DelegatedDesktopAccess.Status.READY)
+                putBoolean("ready", strictReady)
                 putBoolean("via_root", v.viaRoot)
                 putBoolean("ksu_active", v.ksuModule)
                 putInt("core_granted", v.grantedCore)
-                putBoolean("host_connected", com.carlife.mirror.mirror.MirrorHostLink.connected)
+                putBoolean("host_connected", v.hostConnected)
                 putBoolean("bridge_running", com.carlife.mirror.protocol.CarLifeState.running)
             }
         }
@@ -51,7 +51,6 @@ class MirrorHostProvider : ContentProvider() {
     override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?) = 0
 
     companion object {
-        /** `content call --method ksu_status --arg ksu`：ksu 模块的存活查询。 */
         const val METHOD_STATUS = "ksu_status"
     }
 }
