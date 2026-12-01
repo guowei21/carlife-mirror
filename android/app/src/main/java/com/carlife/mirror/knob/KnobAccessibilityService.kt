@@ -42,11 +42,22 @@ class KnobAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // 任何真实触摸/点击都收起焦点框：用户上手了，框就该让路。
-        when (event?.eventType) {
+        val type = event?.eventType ?: return
+        // 刚显示或刚移除 CarLifeKnobOverlay 窗口时系统会发一次同包 TYPE_WINDOW_STATE_CHANGED，不能把自己收掉
+        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            event.packageName == packageName &&
+            SystemClock.elapsedRealtime() - lastActionAt < 400L
+        ) {
+            return
+        }
+        // 任何真实触摸/点击/跨窗口切换都收起焦点框：用户上手了，框就该让路。
+        when (type) {
             AccessibilityEvent.TYPE_VIEW_CLICKED,
             AccessibilityEvent.TYPE_VIEW_SCROLLED,
-            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> dismiss()
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
+                if (focus >= 0) AppLog.i("KNOB 事件收起 type=$type pkg=${event.packageName}", false)
+                dismiss()
+            }
             else -> {}
         }
     }
