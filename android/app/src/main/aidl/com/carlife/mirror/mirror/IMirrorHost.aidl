@@ -36,4 +36,7 @@ interface IMirrorHost {
 
     /** 唤醒主屏（KEYCODE_WAKEUP）。 */
     void wakeDisplay();
+
+    /** 新宿主上线时通知被取代的旧宿主自我清理并退出，避免残留重复进程。 */
+    oneway void shutdown();
 }

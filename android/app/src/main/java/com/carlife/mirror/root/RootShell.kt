@@ -24,27 +24,35 @@ internal object RootShell {
         "/su/bin/su",
         "/apex/com.android.runtime/bin/su",
     )
+    @Volatile private var cachedAvailable: Boolean? = null
 
     class Result(val exitCode: Int, val output: String)
+
+    /** 最近一次已知的 su 可用性（不发起子进程，可在 UI tick 安全调用）。 */
+    fun lastKnownAvailable(): Boolean = cachedAvailable == true
 
     /**
      * su есть и даёт uid 0. Не проверяем File("su").exists(): KernelSU / APatch скрывают бинарник из одних
      * процессов и показывают другим - проверяем только фактический `id -u` через сам su.
-     * Для неинтерактивных проверок (перезапуск VDM-хоста) без лишнего спама.
      */
     fun available(): Boolean = runCatching {
         val r = exec("id -u", PROBE_TIMEOUT_MS)
         val ok = r.exitCode == 0 && r.output.trim() == "0"
-        if (!ok) AppLog.i("ROOT su 不可用: ${describe(r)}", false)
+        if (!ok && cachedAvailable != false) AppLog.i("ROOT su 不可用: ${describe(r)}", false)
+        cachedAvailable = ok
         ok
     }.onFailure {
-        AppLog.i("ROOT su 探测异常: ${it.javaClass.simpleName}: ${it.message}", false)
+        if (cachedAvailable != false) AppLog.i("ROOT su 探测异常: ${it.javaClass.simpleName}: ${it.message}", false)
+        cachedAvailable = false
     }.getOrDefault(false)
 
     /** Явная проверка кнопкой в настройках: возвращает exit и вывод (id -u; id). */
     fun probe(): Result = runCatching {
-        exec("id -u && id", PROBE_TIMEOUT_MS)
+        exec("id -u && id", PROBE_TIMEOUT_MS).also { r ->
+            cachedAvailable = (r.exitCode == 0 && r.output.lineSequence().firstOrNull()?.trim() == "0")
+        }
     }.getOrElse {
+        cachedAvailable = false
         Result(-1, "${it.javaClass.simpleName}: ${it.message}")
     }
 
@@ -53,11 +61,13 @@ internal object RootShell {
      * на приложение и дальше помнит его; поэтому вся активация идёт ОДНИМ скриптом, а не серией вызовов.
      */
     fun run(command: String, timeoutMs: Long = ACTIVATE_TIMEOUT_MS): Result = runCatching {
-        exec(command, timeoutMs)
+        exec(command, timeoutMs).also { r ->
+            if (r.exitCode == 0) cachedAvailable = true
+        }
     }.getOrElse {
+        cachedAvailable = false
         Result(-1, "${it.javaClass.simpleName}: ${it.message}")
     }
-
     private fun exec(command: String, timeoutMs: Long): Result {
         var process: Process? = null
         var lastIo: IOException? = null

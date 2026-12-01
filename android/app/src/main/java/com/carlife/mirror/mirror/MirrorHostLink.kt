@@ -30,9 +30,14 @@ internal object MirrorHostLink {
             return Bundle().apply { putBoolean(RootHostPolicy.EXTRA_ACCEPTED, false) }
         }
         val next = IMirrorHost.Stub.asInterface(binder)
+        val prev: IMirrorHost?
         synchronized(this) {
+            prev = host
             host = next
             runCatching { binder.linkToDeath({ onHostDied(next) }, 0) }
+        }
+        if (prev != null && prev.asBinder() !== next.asBinder() && prev.asBinder().isBinderAlive) {
+            runCatching { prev.shutdown() }
         }
         AppLog.i("MIRROR 宿主已连接: $status", false)
         return Bundle().apply {

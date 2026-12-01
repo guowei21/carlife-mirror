@@ -111,10 +111,33 @@ apply_stay_awake() {
 }
 
 # 静默开启旋钮焦点框的无障碍服务，保留设备上其它已开启的服务
+# 若服务曾因 am instrument 重启进程进 Crashed services 或未在 Bound services 里，则剔除后重写以触发系统重绑
 enable_accessibility() {
   pkg="$1"
   svc_name="$pkg/com.carlife.mirror.knob.KnobAccessibilityService"
   cur="$(settings get secure enabled_accessibility_services 2>/dev/null)"
+  acc_dump="$(dumpsys accessibility 2>/dev/null || true)"
+  need_rebind=0
+  if printf '%s\n' "$acc_dump" | grep 'Crashed services:' | grep -q "$svc_name"; then
+    need_rebind=1
+  elif printf '%s' "$cur" | grep -q "$svc_name"; then
+    if ! printf '%s\n' "$acc_dump" | grep 'Bound services:' | grep -q 'label=CarLife Mirror'; then
+      need_rebind=1
+    fi
+  fi
+  if [ "$need_rebind" -eq 1 ]; then
+    stripped=""
+    old_ifs="$IFS"
+    IFS=":"
+    for item in $cur; do
+      [ -z "$item" ] || [ "$item" = "$svc_name" ] || [ "$item" = "null" ] && continue
+      stripped="${stripped:+$stripped:}$item"
+    done
+    IFS="$old_ifs"
+    settings put secure enabled_accessibility_services "$stripped" >/dev/null 2>&1 || true
+    sleep 0.4
+    cur="$stripped"
+  fi
   case "$cur" in
     null|"") new="$svc_name" ;;
     *"$svc_name"*) new="$cur" ;;
@@ -128,7 +151,6 @@ query_status() {
   pkg="$1"
   content call --uri "content://${pkg}.mirrorhost" --method ksu_status --arg ksu 2>/dev/null
 }
-
 status_is_ready() { printf '%s' "$1" | grep -q 'ready=true'; }
 
 ensure_token() {

@@ -29,9 +29,11 @@ class ScreenPage(host: com.carlife.mirror.MainActivity) : Screen(host) {
             "270°（反向）" to { prefs.userRotation = 3 },
         )))
         page.addView(Kit.button(ctx, "立即套用（1920x1080 / 240dpi）") {
-            DisplayTweaker.applyForCar(ctx, 1920, 1080, 240, prefs.userRotation, prefs.keepAwake)
+            Thread({ DisplayTweaker.applyForCar(ctx, 1920, 1080, 240, prefs.userRotation, prefs.keepAwake) }, "ui-apply-display").start()
         })
-        page.addView(Kit.button(ctx, "还原手机原始显示") { DisplayTweaker.restore(ctx) })
+        page.addView(Kit.button(ctx, "还原手机原始显示") {
+            Thread({ DisplayTweaker.restore(ctx) }, "ui-restore-display").start()
+        })
         Kit.scroll(ctx, page)
     }
 

@@ -42,7 +42,7 @@ object DelegatedDesktopAccess {
     fun verify(ctx: Context): Verification {
         val granted = CORE.count { ctx.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
         val hostOk = MirrorHostLink.connected
-        val viaRoot = activatedViaRoot || hostOk || RootShell.available()
+        val viaRoot = activatedViaRoot || hostOk || RootShell.lastKnownAvailable()
         // 真正的就绪 = 核心权限已拿到（4/4，或者关闭了音频只缺音频时至少拿了 2/4）且宿主或 root 链路存在
         val audioWanted = runCatching { DexPrefs(ctx).usbPlaybackAudio }.getOrDefault(true)
         val permsOk = if (audioWanted) granted == CORE.size else granted >= 2 || adopted

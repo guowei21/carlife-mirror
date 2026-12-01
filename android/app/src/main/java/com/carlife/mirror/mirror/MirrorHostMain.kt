@@ -124,6 +124,12 @@ class MirrorHostMain private constructor(private val args: RootHostPolicy.Args) 
     }.getOrDefault(panelSize())
 
     private fun density(): Int = runCatching {
+        val d = defaultDisplay()
+        if (d != null) {
+            val dm = android.util.DisplayMetrics()
+            @Suppress("DEPRECATION") d.getRealMetrics(dm)
+            if (dm.densityDpi > 0) return@runCatching dm.densityDpi
+        }
         context.resources.displayMetrics.densityDpi
     }.getOrDefault(320)
 
@@ -288,6 +294,21 @@ class MirrorHostMain private constructor(private val args: RootHostPolicy.Args) 
         override fun wakeDisplay() {
             requireApp()
             execShell("input keyevent 224")
+        }
+
+        override fun shutdown() {
+            requireApp()
+            note("收到替代宿主退出通知，清理后退出")
+            Thread({
+                runCatching {
+                    synchronized(this@MirrorHostMain) {
+                        mirrors.keys.toList().forEach(::releaseMirrorInternal)
+                        touch?.close()
+                        touch = null
+                    }
+                }
+                exitProcess(0)
+            }, "mirror-host-shutdown").apply { isDaemon = true }.start()
         }
     }
 
@@ -455,17 +476,25 @@ class MirrorHostMain private constructor(private val args: RootHostPolicy.Args) 
              * 系统命令 uinput 在共享 CLASSPATH 里会拿到隔离 namespace（libuinputcommand_jni 加载不上），
              * 所以单独建一个只看系统 jar、共享 library namespace 的加载器。
              */
+            @Volatile private var cachedLoader: ClassLoader? = null
+
             private fun uinputLoader(): ClassLoader {
-                val factory = Class.forName("com.android.internal.os.ClassLoaderFactory")
-                val create = factory.getMethod(
-                    "createClassLoader", String::class.java, String::class.java, String::class.java,
-                    ClassLoader::class.java, Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType, String::class.java,
-                )
-                val libs = System.getProperty("java.library.path").orEmpty().ifEmpty { "/system/lib64:/system/lib" }
-                return create.invoke(
-                    null, Uinput.UINPUT_JAR, libs, libs, ClassLoader.getSystemClassLoader().parent,
-                    Build.VERSION.SDK_INT, true, null,
-                ) as ClassLoader
+                cachedLoader?.let { return it }
+                synchronized(this) {
+                    cachedLoader?.let { return it }
+                    val factory = Class.forName("com.android.internal.os.ClassLoaderFactory")
+                    val create = factory.getMethod(
+                        "createClassLoader", String::class.java, String::class.java, String::class.java,
+                        ClassLoader::class.java, Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType, String::class.java,
+                    )
+                    val libs = System.getProperty("java.library.path").orEmpty().ifEmpty { "/system/lib64:/system/lib" }
+                    val loader = create.invoke(
+                        null, Uinput.UINPUT_JAR, libs, libs, ClassLoader.getSystemClassLoader().parent,
+                        Build.VERSION.SDK_INT, true, null,
+                    ) as ClassLoader
+                    cachedLoader = loader
+                    return loader
+                }
             }
 
             private fun uniqueId(displayId: Int): String {
