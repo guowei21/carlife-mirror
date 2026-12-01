@@ -152,26 +152,38 @@ class KnobAccessibilityService : AccessibilityService() {
 
     private fun walk(node: AccessibilityNodeInfo?, out: MutableList<Pair<AccessibilityNodeInfo, KnobFocusNav.Node>>, depth: Int) {
         if (node == null || depth > 24 || out.size >= MAX_NODES) return
-        if (node.isVisibleToUser && (node.isClickable || node.isFocusable)) {
+        val leafOrButton = node.isClickable || (node.isFocusable && node.childCount == 0)
+        var addedToggleRow = false
+        if (node.isVisibleToUser && !node.isScrollable && leafOrButton) {
             val r = Rect()
             node.getBoundsInScreen(r)
             if (r.width() > 8 && r.height() > 8) {
                 out += node to KnobFocusNav.Node(r.left, r.top, r.right, r.bottom)
+                addedToggleRow = node.isClickable && hasCheckableChild(node)
             }
         }
-        for (i in 0 until node.childCount) walk(node.getChild(i), out, depth + 1)
+        if (!addedToggleRow) {
+            for (i in 0 until node.childCount) walk(node.getChild(i), out, depth + 1)
+        }
+    }
+
+    private fun hasCheckableChild(node: AccessibilityNodeInfo): Boolean {
+        for (i in 0 until node.childCount) {
+            if (node.getChild(i)?.isCheckable == true) return true
+        }
+        return false
     }
 
     private fun paint() {
         if (focus !in nodes.indices) return
         val rect = nodes[focus].second
         val bounds = Rect(rect.left, rect.top, rect.right, rect.bottom)
+        AppLog.i("KNOB 焦点 #$focus/${nodes.size} ${bounds.flattenToString()}", false)
         overlay?.show(bounds)
         lastActionAt = SystemClock.elapsedRealtime()
         main.removeCallbacks(hide)
         main.postDelayed(hide, MirrorPrefs(this).knobHideMs.toLong())
     }
-
     fun dismiss() {
         main.removeCallbacks(hide)
         focus = -1

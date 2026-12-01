@@ -72,10 +72,10 @@ object Kit {
                 isChecked = checked
                 setOnCheckedChangeListener { _, value -> onChange(value) }
             }
+            setOnClickListener { sw.toggle() }
             addView(caption)
             addView(sw)
         }
-
     /** 单选列表：给"选 App / 选方向"用。 */
     fun chooser(ctx: Context, caption: String, options: List<Pair<String, () -> Unit>>): LinearLayout =
         LinearLayout(ctx).apply {

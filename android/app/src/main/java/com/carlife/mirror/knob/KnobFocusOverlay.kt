@@ -49,10 +49,14 @@ internal class KnobFocusOverlay(private val ctx: Context) {
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             android.graphics.PixelFormat.TRANSLUCENT,
-        )
+        ).apply {
+            title = "CarLifeKnobOverlay"
+        }
         val wm = ctx.getSystemService(WindowManager::class.java)
         if (!added) {
-            runCatching { wm.addView(view, params) }.onSuccess { added = true }
+            runCatching { wm.addView(view, params) }
+                .onSuccess { added = true }
+                .onFailure { com.carlife.mirror.protocol.AppLog.e("KNOB 叠加层添加失败", it) }
         }
         view.invalidate()
     }
@@ -60,6 +64,7 @@ internal class KnobFocusOverlay(private val ctx: Context) {
     fun hide() {
         if (!added) return
         runCatching { ctx.getSystemService(WindowManager::class.java).removeView(view) }
+            .onFailure { com.carlife.mirror.protocol.AppLog.e("KNOB 叠加层移除失败", it) }
         added = false
         view.rect = null
     }

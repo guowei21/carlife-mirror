@@ -14,6 +14,8 @@ import android.os.Looper
 import android.view.View
 import android.view.WindowInsets
 import android.widget.FrameLayout
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import com.carlife.mirror.aa.AaPrefs
 import com.carlife.mirror.link.diag.NetProbe
 import com.carlife.mirror.protocol.AppLocale
@@ -40,8 +42,11 @@ class MainActivity : Activity() {
     private lateinit var root: FrameLayout
     private var current: Screen? = null
     private var resumed = false
+    private var backHooked = false
+    private val backCallback = OnBackInvokedCallback {
+        if (current?.onBack() != true) finish()
+    }
     private val handler = Handler(Looper.getMainLooper())
-
     private val refresh = object : Runnable {
         override fun run() {
             current?.tick()
@@ -104,6 +109,10 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        if (backHooked && Build.VERSION.SDK_INT >= 33) {
+            runCatching { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(backCallback) }
+            backHooked = false
+        }
         runCatching { unregisterReceiver(permReceiver) }
         super.onDestroy()
     }
@@ -126,11 +135,20 @@ class MainActivity : Activity() {
     private fun show(screen: Screen) {
         current?.onHide()
         current = screen
+        updateBackHook(screen !is HomeScreen)
         root.removeAllViews()
         root.addView(screen.view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         if (resumed) screen.onShow()
     }
 
+    private fun updateBackHook(intercept: Boolean) {
+        if (Build.VERSION.SDK_INT < 33 || backHooked == intercept) return
+        runCatching {
+            if (intercept) onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback)
+            else onBackInvokedDispatcher.unregisterOnBackInvokedCallback(backCallback)
+            backHooked = intercept
+        }
+    }
     fun showHome() = show(HomeScreen(this))
     fun showScreen() = show(ScreenPage(this))
     fun showKeys() = show(KeyPage(this))
