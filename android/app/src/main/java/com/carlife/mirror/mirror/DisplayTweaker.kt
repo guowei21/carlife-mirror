@@ -3,112 +3,86 @@ package com.carlife.mirror.mirror
 import android.content.Context
 import android.hardware.display.DisplayManager
 import android.view.Display
-import com.carlife.mirror.AppLog
 import com.carlife.mirror.input.DisplayRotationMath
+import com.carlife.mirror.protocol.AppLog
+import com.carlife.mirror.root.MirrorPrefs
 import com.carlife.mirror.root.RootShell
-import com.carlife.mirror.ui.MirrorPrefs
+
 /**
- * Fits the phone's own main display to the head unit and keeps it awake.
+ * 主屏分辨率/横屏/防休眠的开关（方案 §3.3.B）。
  *
- * This is what makes "mirror display 0" produce a full-screen, correctly oriented image: the head unit
- * frame (usually landscape) is written into the panel's natural orientation and the rotation is locked, so
- * SurfaceFlinger composites exactly the frame the encoder expects - no letterboxing, and touch coordinates
- * line up 1:1 after [DisplayRotationMath].
+ * 优先走 uid 0 宿主 [MirrorHostLink] 执行（这样 App 本身在 KSU 里未授 root 照样稳稳生效）；
+ * 仅当宿主未连接时才回退 `RootShell.run`。
+ *
+ * 尺寸约定：`wm size` 用物理面板自然方向（如小米 12X 竖屏 1080×2400，1280×720 横屏时必须传
+ * `720×1280`，再设 `user_rotation=1/3` 才能变真横屏 1280×720）。
  */
 internal object DisplayTweaker {
-
-    /**
-     * Apply [frameW] x [frameH] at [density] with the panel locked to [rotation] (Surface.ROTATION_*).
-     * Blocking; call from a worker thread.
-     */
-    fun apply(context: Context, frameW: Int, frameH: Int, density: Int, rotation: Int): Boolean {
-        val prefs = MirrorPrefs(context)
-        val (naturalW, naturalH) = ensureNaturalSize(context, prefs)
-        if (naturalW <= 0 || naturalH <= 0 || frameW <= 0 || frameH <= 0) {
-            AppLog.i("PANEL skip: natural=${naturalW}x$naturalH frame=${frameW}x$frameH")
+    fun applyForCar(context: Context, outW: Int, outH: Int, density: Int, userRotation: Int, keepAwake: Boolean): Boolean {
+        if (outW < 320 || outH < 240) {
+            AppLog.i("DISPLAY 目标几何异常 ${outW}x$outH，跳过切换", true)
             return false
         }
-        val (w, h) = DisplayRotationMath.wmSize(frameW, frameH, naturalW, naturalH, rotation)
-        val dpi = if (density > 0) density else DesktopDensity.forFrame(frameW, frameH)
-        val cmd = buildString {
-            append("wm size ${w}x$h; ")
+        val rot = if (userRotation == 3) 3 else 1
+        val dpi = density.coerceIn(120, 640)
+        val viaHost = MirrorHostLink.applyDisplay(outW, outH, dpi, rot, keepAwake, context.packageName)
+        if (viaHost != null) {
+            AppLog.i("DISPLAY 切换(宿主) ${outW}x${outH}@${dpi}dpi rot=$rot keepAwake=$keepAwake ok=$viaHost", true)
+            if (viaHost) MirrorPrefs(context).lastGeometry = "${outW}x${outH}@$dpi rot=$rot"
+            return viaHost
+        }
+
+        val (pw, ph) = physicalPanelSize(context)
+        val (wmW, wmH) = DisplayRotationMath.wmSizeForNaturalPanel(pw, ph, outW, outH)
+        val script = buildString {
+            append("wm size ${wmW}x${wmH}; ")
             append("wm density $dpi; ")
             append("settings put system accelerometer_rotation 0; ")
-            append("settings put system user_rotation $rotation; ")
-            append("echo OK")
-        }
-        val r = RootShell.run(cmd, 20_000L)
-        AppLog.i("PANEL apply ${frameW}x$frameH dpi=$dpi -> wm ${w}x$h rot=$rotation: ${RootShell.describe(r)}")
-        if (!r.ok) return false
-        // Rotation and density are applied asynchronously; give WindowManager a short settle window
-        // before the host reads the live logical size.
-        runCatching { Thread.sleep(150) }
-        MirrorHostLink.resize(frameW, frameH, dpi, rotation)
-        return true
-    }
-
-    /** Capture the physical panel size even when the service booted headless before MainActivity opened. */
-    private fun ensureNaturalSize(context: Context, prefs: MirrorPrefs): Pair<Int, Int> {
-        if (prefs.naturalWidth > 0 && prefs.naturalHeight > 0) {
-            return prefs.naturalWidth to prefs.naturalHeight
-        }
-        val mode = runCatching {
-            context.getSystemService(DisplayManager::class.java)
-                ?.getDisplay(Display.DEFAULT_DISPLAY)
-                ?.mode
-        }.getOrNull()
-        var nw = mode?.physicalWidth ?: 0
-        var nh = mode?.physicalHeight ?: 0
-        if (nw <= 0 || nh <= 0) {
-            val out = RootShell.run("wm size", 8_000L).output
-            val m = Regex("""Physical size:\s*(\d+)x(\d+)""").find(out)
-            if (m != null) {
-                nw = m.groupValues[1].toIntOrNull() ?: 0
-                nh = m.groupValues[2].toIntOrNull() ?: 0
+            append("settings put system user_rotation $rot")
+            if (keepAwake) {
+                append("; svc power stayon true")
+                append("; settings put system screen_off_timeout 2147483647")
+                append("; dumpsys deviceidle whitelist +").append(context.packageName)
+                append("; am set-standby-bucket ").append(context.packageName).append(" active")
             }
         }
-        if (nw > 0 && nh > 0) {
-            val short = minOf(nw, nh)
-            val long = maxOf(nw, nh)
-            prefs.naturalWidth = short
-            prefs.naturalHeight = long
-            AppLog.i("PANEL natural resolved ${short}x$long")
-            return short to long
-        }
-        return 0 to 0
-    }
-
-    fun applyAsync(context: Context, frameW: Int, frameH: Int, density: Int, rotation: Int, onDone: ((Boolean) -> Unit)? = null) {
-        val app = context.applicationContext ?: context
-        Thread({
-            val ok = runCatching { apply(app, frameW, frameH, density, rotation) }.getOrDefault(false)
-            onDone?.invoke(ok)
-        }, "mirror-panel").apply { isDaemon = true; start() }
-    }
-
-    /** Undo the override: back to the panel's own resolution, density and auto-rotation. */
-    fun restore(context: Context) {
-        val r = RootShell.run(
-            "wm size reset; wm density reset; settings put system accelerometer_rotation 1; echo OK",
-            20_000L,
+        val r = RootShell.run(script, 20_000)
+        val ok = r.exitCode == 0
+        AppLog.i(
+            "DISPLAY 切换(su) ${wmW}x${wmH}@${dpi}dpi rot=$rot (panel=${pw}x${ph}): " +
+                "${RootShell.describe(r)}" + if (ok) "" else "（失败，保持原状）",
+            true,
         )
-        AppLog.i("PANEL restore: ${RootShell.describe(r)}")
+        if (ok) MirrorPrefs(context).lastGeometry = "${outW}x${outH}@$dpi rot=$rot"
+        return ok
     }
 
-    fun restoreAsync(context: Context) {
-        val app = context.applicationContext ?: context
-        Thread({ runCatching { restore(app) } }, "mirror-panel-restore").apply { isDaemon = true; start() }
+    fun restore(context: Context): Boolean {
+        val viaHost = MirrorHostLink.restoreDisplay()
+        if (viaHost != null) {
+            AppLog.i("DISPLAY 还原(宿主) ok=$viaHost", true)
+            if (viaHost) MirrorPrefs(context).lastGeometry = null
+            return viaHost
+        }
+        val r = RootShell.run(
+            "wm size reset; wm density reset; settings put system user_rotation 0; settings put system accelerometer_rotation 1",
+            15_000,
+        )
+        val ok = r.exitCode == 0
+        AppLog.i("DISPLAY 还原(su): ${RootShell.describe(r)}", true)
+        if (ok) MirrorPrefs(context).lastGeometry = null
+        return ok
     }
-}
 
-/**
- * Density that keeps a head unit frame usable: short side around 576 dp, the point where Gboard stops
- * deciding the screen is a tablet and splitting the keyboard in half.
- */
-internal object DesktopDensity {
-    fun forFrame(width: Int, height: Int): Int {
-        val short = minOf(width, height)
-        if (short <= 0) return 160
-        return (160.0 * short / 576.0).toInt().coerceIn(120, 640)
+    fun wake(context: Context) {
+        if (!MirrorHostLink.wakeDisplay()) {
+            runCatching { RootShell.run("input keyevent 224", 8_000) }
+        }
     }
+
+    private fun physicalPanelSize(context: Context): Pair<Int, Int> = runCatching {
+        val dm = context.getSystemService(DisplayManager::class.java)
+        val mode = dm.getDisplay(Display.DEFAULT_DISPLAY).mode
+        mode.physicalWidth to mode.physicalHeight
+    }.getOrDefault(1080 to 2400)
 }

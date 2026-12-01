@@ -12,11 +12,12 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import com.carlife.mirror.AppLog
+import com.carlife.mirror.protocol.AppLog
 import com.carlife.mirror.aa.AaBridgeCore
 import com.carlife.mirror.aa.AaMediaMetadata
 import com.carlife.mirror.aa.AaMediaStatus
 import com.carlife.mirror.aa.AaMeta
+import com.carlife.mirror.audio.MusicLogic
 import java.io.ByteArrayOutputStream
 
 /**
@@ -77,7 +78,7 @@ internal object DesktopMediaMeta {
             val manager = ctx.getSystemService(MediaSessionManager::class.java)
             val sessions = manager.getActiveSessions(null).filter { it.packageName != ctx.packageName }
             val preferred = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) manager.mediaKeyEventSessionPackageName else null
-            val c = SessionPick.pick(sessions, { it.packageName }, { it.playbackState?.state == PlaybackState.STATE_PLAYING }, preferred)
+            val c = MusicLogic.pickSession(sessions, { it.packageName }, { it.playbackState?.state == PlaybackState.STATE_PLAYING }, preferred)
             if (c?.packageName != lastPkg) {
                 lastPkg = c?.packageName
                 AppLog.i("DESKTOP META: плеер ${c?.packageName ?: "нет"}", false)

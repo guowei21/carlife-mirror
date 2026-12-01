@@ -1,7 +1,7 @@
 package com.carlife.mirror.link.diag
 
 import android.os.SystemClock
-import com.carlife.mirror.AppLog
+import com.carlife.mirror.protocol.AppLog
 
 /**
  * Структурный лог фаз связи (каркас Э6): строка `WL <фаза> <событие> ключ=значение … t=<мс от начала попытки>`

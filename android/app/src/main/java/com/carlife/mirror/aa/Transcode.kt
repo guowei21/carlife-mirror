@@ -1,6 +1,6 @@
 package com.carlife.mirror.aa
 
-import com.carlife.mirror.AnnexB
+import com.carlife.mirror.protocol.AnnexB
 
 /** A producer may render directly into this surface; its lifetime belongs to the encoder. */
 interface SurfaceVideoInput {

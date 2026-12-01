@@ -2,11 +2,11 @@ package com.carlife.mirror.link
 
 import android.os.Process
 import android.os.SystemClock
-import com.carlife.mirror.AppLog
-import com.carlife.mirror.Ch
-import com.carlife.mirror.InnerAssembler
-import com.carlife.mirror.Msg
-import com.carlife.mirror.Wire
+import com.carlife.mirror.protocol.AppLog
+import com.carlife.mirror.protocol.Ch
+import com.carlife.mirror.protocol.InnerAssembler
+import com.carlife.mirror.protocol.Msg
+import com.carlife.mirror.protocol.Wire
 import com.carlife.mirror.aa.DrainMeter
 import com.carlife.mirror.link.diag.WLog
 import java.io.BufferedInputStream

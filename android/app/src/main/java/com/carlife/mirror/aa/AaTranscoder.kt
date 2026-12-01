@@ -8,8 +8,8 @@ import android.os.Bundle
 import android.os.Process
 import android.os.SystemClock
 import android.view.Surface
-import com.carlife.mirror.AnnexB
-import com.carlife.mirror.AppLog
+import com.carlife.mirror.protocol.AnnexB
+import com.carlife.mirror.protocol.AppLog
 import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong

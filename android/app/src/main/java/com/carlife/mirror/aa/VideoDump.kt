@@ -1,6 +1,6 @@
 package com.carlife.mirror.aa
 
-import com.carlife.mirror.AppLog
+import com.carlife.mirror.protocol.AppLog
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream

@@ -2,8 +2,8 @@ package com.carlife.mirror.aa
 
 import android.content.Context
 import android.os.SystemClock
-import com.carlife.mirror.AnnexB
-import com.carlife.mirror.AppLog
+import com.carlife.mirror.protocol.AnnexB
+import com.carlife.mirror.protocol.AppLog
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -138,7 +138,7 @@ object TranscodeSelfCheck {
         val out = Out()
         // "placeholder": параллельно второй энкодер заглушки, как в живой сессии (VideoSource + транскодер)
         val ph = if (tuning.contains("placeholder")) try {
-            com.carlife.mirror.VideoSource(1280, 720, 30, 4_000_000, object : com.carlife.mirror.VideoSource.Listener {
+            com.carlife.mirror.protocol.VideoSource(1280, 720, 30, 4_000_000, object : com.carlife.mirror.protocol.VideoSource.Listener {
                 override fun onConfig(csd: ByteArray) {}
                 override fun onFrame(data: ByteArray, key: Boolean) {}
                 override fun onError(msg: String, t: Throwable?) {

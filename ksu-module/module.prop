@@ -1,6 +1,6 @@
-id=carlife_mirror_relay
-name=CarLife Mirror Relay
+id=carlife_mirror_keepalive
+name=CarLife Mirror Auto-Activate & Keepalive
 version=v1.0.0
-versionCode=1
+versionCode=100
 author=guowei21
-description=Main-display mirror relay for CarLife: no MediaProjection prompt, rotation-aware uinput touch, accessibility wheel focus ring, and no-sleep panel maintenance.
+description=Boot auto-activation of the root mirror host, Doze/AppOps/standby whitelist, OOM/freezer protection and stay-awake for the head-unit-only build of CarLife Mirror.

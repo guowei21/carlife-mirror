@@ -15,8 +15,8 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import com.carlife.mirror.AppLog
-import com.carlife.mirror.CarLifeState
+import com.carlife.mirror.protocol.AppLog
+import com.carlife.mirror.protocol.CarLifeState
 import com.carlife.mirror.link.diag.WLog
 import java.io.IOException
 import java.util.UUID

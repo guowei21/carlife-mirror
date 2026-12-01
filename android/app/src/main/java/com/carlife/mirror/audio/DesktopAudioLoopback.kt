@@ -5,7 +5,8 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
-import com.carlife.mirror.AppLog
+import com.carlife.mirror.protocol.AppLog
+import com.carlife.mirror.audio.NavPackages
 import java.lang.reflect.InvocationTargetException
 
 /**
@@ -41,7 +42,7 @@ internal class DesktopAudioLoopback private constructor(
             // голос Gemini (стенд 07.11): обычный захват ASSISTANT не видит, системный AudioMix видит
             AudioAttributes.USAGE_ASSISTANT)
         /** Навигаторы, чей звук идёт в канал подсказок: всё из выбора навигатора лаунчера. */
-        private val NAV_PACKAGES = NavPackages.ALL
+        private val NAV_PACKAGES = (NavPackages.KNOWN + NavPackages.KNOWN_ZH).distinct()
 
         private fun navUids(context: Context): List<Int> = NAV_PACKAGES.mapNotNull { pkg ->
             runCatching { context.packageManager.getApplicationInfo(pkg, 0).uid }.getOrNull()

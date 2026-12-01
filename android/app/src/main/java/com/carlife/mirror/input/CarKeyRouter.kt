@@ -1,127 +1,123 @@
 package com.carlife.mirror.input
 
-import com.carlife.mirror.aa.BridgeCh
+import android.content.Context
+import android.content.Intent
+import android.view.KeyEvent
+import com.carlife.mirror.BridgeService
+import com.carlife.mirror.knob.KnobAccessibilityService
+import com.carlife.mirror.protocol.AppLog
+import com.carlife.mirror.root.MirrorPrefs
 
 /**
- * Head unit hard keys -> what the relay should do with them.
+ * 物理按键 / 旋钮路由器：把车机送来的键位分派到主屏（display 0）。
  *
- * CarLife already delivers a decoded key code (see AaBridgeCore.HARD_KEY_TO_ANDROID for the full map),
- * so routing is deliberately a pure decision table: no Android imports, unit tested in
- * [CarKeyRouterTest].
+ * 分派规则（方案 §3.3.C）：
+ * - 普通键（播放暂停 / 切歌 / 接挂电话）→ 宿主注入原键位；
+ * - 四向 DPAD / OK / BACK：若 [MirrorPrefs.knobEnabled] 开启且无障碍服务在线，由 [KnobAccessibilityService]
+ *   移动/高亮/点击/收起焦点框；否则直接回退到宿主注入原键位；
+ * - HOME：单击回系统桌面；[MirrorPrefs.doubleHomeToCarMenu] 打开时 700 ms 内双击 → 车机原厂菜单（CarLife `GO_TO_DESKTOP`）；
+ * - NAVI(`65538`) / MUSIC(`209`)：按设置拉起指定包名；
+ * - 语音键（`KEYCODE_SEARCH` / `0x21`）：发 `KEYCODE_ASSIST` 并同步 CarLife `MODULE_VR` 状态（500 ms 去抖）。
  */
 object CarKeyRouter {
+    /** 车机厂商自定义键值（不是 Android keycode）。 */
+    const val KEYCODE_NAVI = 65538
+    const val KEYCODE_MUSIC = 209
+    private const val DOUBLE_HOME_MS = 700L
+    private const val VOICE_DEBOUNCE_MS = 500L
 
-    /** Key codes the CarLife protocol carries beyond the Android KeyEvent range. */
-    const val CAR_KEY_NAVI = 65538
-    const val CAR_KEY_MUSIC = 209
+    private var ctx: Context? = null
+    /** 宿主按键注入：返回 false 表示宿主不在，调用方忽略即可。 */
+    @Volatile private var injector: ((Int) -> Boolean)? = null
+    /** 语音键回调：true = 语音会话开始（MODULE_VR），false = 结束。 */
+    @Volatile private var voiceSink: ((Boolean) -> Unit)? = null
+    @Volatile private var lastHomeAt = 0L
+    @Volatile private var lastVoiceAt = 0L
 
-    /** Double press window for "back to the head unit's own menu", matching the previous launcher. */
-    const val DOUBLE_HOME_MS = 700L
-
-    enum class Action {
-        /** Inject straight into display 0: media transport, BACK, DPAD, call keys. */
-        INJECT,
-
-        /** Single HOME: go to the phone's current default launcher. */
-        HOME,
-
-        /** Second HOME inside [DOUBLE_HOME_MS]: ask the head unit to show its own desktop. */
-        HU_DESKTOP,
-
-        /** Open the navigator package chosen in settings. */
-        OPEN_NAVI,
-
-        /** Open the music package chosen in settings. */
-        OPEN_MUSIC,
-
-        /** Voice key: launch the assistant and report MODULE_VR to the head unit. */
-        VOICE,
-
-        /** No mapping: log and drop. */
-        DROP,
+    fun attach(context: Context, inject: (Int) -> Boolean, voice: (Boolean) -> Unit) {
+        ctx = context.applicationContext
+        injector = inject
+        voiceSink = voice
     }
 
-    data class Decision(val action: Action, val keycode: Int = 0, val notes: String = "")
+    fun detach() {
+        ctx = null
+        injector = null
+        voiceSink = null
+    }
 
-    /**
-     * @param keycode CarLife hard key code (the raw protocol value, not the Android KeyEvent).
-     * @param androidKey Android KeyEvent the protocol maps it to, or 0.
-     * @param lastHomeMs uptime of the previous HOME press, 0 when none.
-     * @param nowMs current uptime.
-     * @param doubleHomeEnabled setting from the UI.
-     */
-    fun decide(
-        keycode: Int,
-        androidKey: Int,
-        lastHomeMs: Long,
-        nowMs: Long,
-        doubleHomeEnabled: Boolean,
-    ): Decision {
-        // Vendor codes have no Android equivalent and must be intercepted here.
+    /** @return true = 已处理（或已确认吞掉），false = 宿主不可用。 */
+    fun handle(keycode: Int, nowMs: Long): Boolean {
+        val context = ctx ?: return false
+        val prefs = MirrorPrefs(context)
+        val knob = if (prefs.knobEnabled) KnobAccessibilityService.instance else null
         when (keycode) {
-            CAR_KEY_NAVI -> return Decision(Action.OPEN_NAVI, 0, "NAVI")
-            CAR_KEY_MUSIC -> return Decision(Action.OPEN_MUSIC, 0, "MUSIC")
-        }
-        if (androidKey == BridgeChAndroid.KEYCODE_HOME) {
-            if (doubleHomeEnabled && lastHomeMs > 0L && nowMs - lastHomeMs in 0..DOUBLE_HOME_MS) {
-                return Decision(Action.HU_DESKTOP, androidKey, "HOME x2")
+            KEYCODE_NAVI -> {
+                val pkg = prefs.navPackage
+                if (pkg == null) AppLog.i("KEY NAVI: 未绑定导航 App", false) else launch(context, pkg)
+                return true
             }
-            return Decision(Action.HOME, androidKey, "HOME")
-        }
-        if (androidKey == BridgeChAndroid.KEYCODE_SEARCH) return Decision(Action.VOICE, androidKey, "VR")
-        if (androidKey == 0) return Decision(Action.DROP, 0, "keycode=$keycode has no Android twin")
-        return Decision(Action.INJECT, androidKey, "")
-    }
-
-    /**
-     * Wheel rotation -> the key pair used to move focus. TAB/Shift+TAB walks every focusable control in
-     * reading order, which is what the accessibility ring needs; DPAD is the fallback for apps that
-     * implement their own D-pad handling.
-     */
-    fun rotaryKeys(delta: Int, useTabs: Boolean): IntArray {
-        if (delta == 0) return IntArray(0)
-        val steps = kotlin.math.abs(delta).coerceAtMost(8)
-        val out = ArrayList<Int>(steps)
-        if (useTabs) {
-            repeat(steps) {
-                if (delta > 0) out += BridgeChAndroid.KEYCODE_TAB
-                else { out += BridgeChAndroid.KEYCODE_SHIFT_LEFT; out += BridgeChAndroid.KEYCODE_TAB }
+            KEYCODE_MUSIC -> {
+                val pkg = prefs.musicPackage
+                if (pkg == null) AppLog.i("KEY MUSIC: 未绑定音乐 App", false) else launch(context, pkg)
+                return true
             }
-        } else {
-            repeat(steps) { out += if (delta > 0) BridgeChAndroid.KEYCODE_DPAD_DOWN else BridgeChAndroid.KEYCODE_DPAD_UP }
+            KeyEvent.KEYCODE_SEARCH, 0x21 -> {
+                if (nowMs - lastVoiceAt in 0 until VOICE_DEBOUNCE_MS) {
+                    AppLog.i("KEY 语音键防抖忽略 (${nowMs - lastVoiceAt} ms)", false)
+                    return true
+                }
+                lastVoiceAt = nowMs
+                voiceSink?.invoke(true)
+                AppLog.i("KEY 语音键 -> KEYCODE_ASSIST", false)
+                return inject(context, KeyEvent.KEYCODE_ASSIST)
+            }
+            KeyEvent.KEYCODE_HOME -> {
+                knob?.dismissAsync()
+                val double = prefs.doubleHomeToCarMenu && nowMs - lastHomeAt in 1..DOUBLE_HOME_MS
+                lastHomeAt = nowMs
+                if (double) {
+                    AppLog.i("KEY HOME 双击 -> 车机原厂菜单", true)
+                    BridgeService.requestHuDesktop(context)
+                    return true
+                }
+                return inject(context, KeyEvent.KEYCODE_HOME)
+            }
+            KeyEvent.KEYCODE_DPAD_UP -> if (knob != null && knob.move(0, -1)) return true
+            KeyEvent.KEYCODE_DPAD_DOWN -> if (knob != null && knob.move(0, 1)) return true
+            KeyEvent.KEYCODE_DPAD_LEFT -> if (knob != null && knob.move(-1, 0)) return true
+            KeyEvent.KEYCODE_DPAD_RIGHT -> if (knob != null && knob.move(1, 0)) return true
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> if (knob != null && knob.ok()) return true
+            KeyEvent.KEYCODE_BACK -> if (knob != null && knob.back()) return true
         }
-        return out.toIntArray()
+        return inject(context, keycode)
     }
 
-    /** D-pad tilt from the head unit -> Android dpad key. */
-    fun dpadKey(direction: Int): Int = when (direction) {
-        0 -> BridgeChAndroid.KEYCODE_DPAD_UP
-        1 -> BridgeChAndroid.KEYCODE_DPAD_DOWN
-        2 -> BridgeChAndroid.KEYCODE_DPAD_LEFT
-        else -> BridgeChAndroid.KEYCODE_DPAD_RIGHT
+    /** 语音会话结束（车机 `MODULE_STATUS` 的 VR 归零）。 */
+    fun voiceEnded() {
+        voiceSink?.invoke(false)
     }
-}
 
-/** Android KeyEvent constants, duplicated so the routing table stays free of android imports. */
-object BridgeChAndroid {
-    const val KEYCODE_HOME = 3
-    const val KEYCODE_BACK = 4
-    const val KEYCODE_DPAD_UP = 19
-    const val KEYCODE_DPAD_DOWN = 20
-    const val KEYCODE_DPAD_LEFT = 21
-    const val KEYCODE_DPAD_RIGHT = 22
-    const val KEYCODE_DPAD_CENTER = 23
-    const val KEYCODE_TAB = 61
-    const val KEYCODE_ENTER = 66
-    const val KEYCODE_SHIFT_LEFT = 59
-    const val KEYCODE_SEARCH = 84
-    const val KEYCODE_ASSIST = 219
-    const val KEYCODE_WAKEUP = 224
-    const val KEYCODE_MEDIA_PLAY_PAUSE = 85
-    const val KEYCODE_MEDIA_NEXT = 87
-    const val KEYCODE_MEDIA_PREVIOUS = 88
-    const val KEYCODE_APP_SWITCH = 187
-
-    /** Touch action codes shared with the CarLife touch channel. */
-    const val TOUCH_DOWN = BridgeCh.TOUCH_DOWN
+    private fun inject(context: Context, keycode: Int): Boolean {
+        val sink = injector
+        if (sink == null) {
+            AppLog.i("KEY $keycode: 宿主未连接，忽略", false)
+            return false
+        }
+        return sink(keycode)
+    }
+    private fun launch(context: Context, pkg: String) {
+        try {
+            val intent = context.packageManager.getLaunchIntentForPackage(pkg)
+            if (intent == null) {
+                AppLog.i("KEY 拉起 $pkg: 没有启动入口", false)
+                return
+            }
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+            context.startActivity(intent)
+            AppLog.i("KEY 拉起 $pkg", true)
+        } catch (e: Exception) {
+            AppLog.e("KEY 拉起 $pkg 失败", e)
+        }
+    }
 }

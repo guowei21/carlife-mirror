@@ -2,7 +2,7 @@ package com.carlife.mirror.aa
 
 import android.content.Context
 import android.content.SharedPreferences
-import com.carlife.mirror.AppLog
+import com.carlife.mirror.protocol.AppLog
 import java.util.concurrent.atomic.AtomicLong
 
 /** Настройки моста (отдельный файл prefs). */

@@ -15,7 +15,7 @@ import android.net.wifi.WpsInfo
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import com.carlife.mirror.AppLog
+import com.carlife.mirror.protocol.AppLog
 import com.carlife.mirror.link.diag.WLog
 import com.carlife.mirror.link.wifi.HotspotDetect
 import com.carlife.mirror.link.wifi.LanIface

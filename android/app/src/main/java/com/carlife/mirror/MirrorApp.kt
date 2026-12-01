@@ -1,25 +1,27 @@
 package com.carlife.mirror
 
 import android.app.Application
-import android.os.Process
+import com.carlife.mirror.protocol.AppLog
+import com.carlife.mirror.root.ActivationToken
+import com.carlife.mirror.root.RootAutoActivator
 
 /**
- * Process entry point.
- *
- * The token/template machinery of the previous generation is gone: this app is activated from a root
- * shell (`MirrorAccessInstrumentation`) and mirrored through a root-side SurfaceControl host, so nothing
- * here has to bootstrap an ADB pairing session or write credentials to disk.
+ * 进程启动：激活 token 必须先于任何 ManualAccessLauncher 命令存在（激活入口只凭 token 放行）。
+ * onCreate 在每个进程都会被调用，token 创建用同步 commit()，所以放到后台线程。
  */
 class MirrorApp : Application() {
-
     override fun onCreate() {
         super.onCreate()
-        AppLog.init(this)
-        val process = Application.getProcessName()
-        AppLog.i("APP start pid=${Process.myPid()} process=$process sdk=${android.os.Build.VERSION.SDK_INT}")
-        if (process == packageName) {
-            // Keep the relay identity alive between trips; cheap and idempotent.
-            RootMaintainer.ensureBaselineAsync(this)
+        Thread({
+            try {
+                ActivationToken(this).current()
+            } catch (e: Exception) {
+                AppLog.e("激活 token 创建失败", e)
+            }
+        }, "activation-token").start()
+        if (Application.getProcessName() == packageName) {
+            AppLog.init(this)
+            RootAutoActivator.scheduleAppStart(this) { MainActivity.isForeground }
         }
     }
 }

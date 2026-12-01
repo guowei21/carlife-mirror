@@ -1,6 +1,6 @@
 package com.carlife.mirror.aa
 
-import com.carlife.mirror.PbWriter
+import com.carlife.mirror.protocol.PbWriter
 
 /** Куда падает звук от AA: чистый PCM16 LE без AAP-заголовков и timestamp. chan = канал AAP (4 SPEECH, 5 SYSTEM, 6 MEDIA). */
 interface AaAudioSink {

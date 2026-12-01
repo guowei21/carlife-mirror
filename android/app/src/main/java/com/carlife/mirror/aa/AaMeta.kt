@@ -1,7 +1,7 @@
 package com.carlife.mirror.aa
 
-import com.carlife.mirror.PbField
-import com.carlife.mirror.PbReader
+import com.carlife.mirror.protocol.PbField
+import com.carlife.mirror.protocol.PbReader
 
 /**
  * Метаданные AA (ch9 MEDIA_PLAYBACK, ch10 NAVIGATION) -> CarLife (MEDIA_INFO, MEDIA_PROGRESS_BAR, NAVI_NEXT_TURN_INFO).

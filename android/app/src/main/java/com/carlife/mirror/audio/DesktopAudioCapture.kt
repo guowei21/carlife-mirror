@@ -12,11 +12,13 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import com.carlife.mirror.AppLog
+import com.carlife.mirror.protocol.AppLog
 import com.carlife.mirror.aa.AaBridgeCore
 import com.carlife.mirror.aa.BridgeCh
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import com.carlife.mirror.root.DelegatedDesktopAccess
+import com.carlife.mirror.root.DexPrefs
 
 object DesktopAudioAccess {
     fun hasPermission(context: Context): Boolean = context.checkSelfPermission(DesktopAudioPolicy.PERMISSION) ==
@@ -83,7 +85,7 @@ class DesktopAudioCapture(context: Context) {
         canCaptureOutput = null
         usb = false
         DesktopAudioState.running = false
-        DesktopAudioState.status = if (AudioPrefs(context).usbPlaybackAudio) "Звук: ожидаю подключение CarLife по USB" else "Звук по USB выключен"
+        DesktopAudioState.status = if (DexPrefs(context).usbPlaybackAudio) "Звук: ожидаю подключение CarLife по USB" else "Звук по USB выключен"
     }
 
     fun close() { detach(); closed = true }
@@ -91,10 +93,10 @@ class DesktopAudioCapture(context: Context) {
     private fun reconcile() {
         val current = core ?: return
         updateGain(current)
-        val prefs = AudioPrefs(context)
+        val prefs = DexPrefs(context)
         val enabled = prefs.usbPlaybackAudio
         val delegated = true // PC-activated delegation is the only access backend here
-        val ready = AudioAccess.isReady(context)
+        val ready = DelegatedDesktopAccess.isReady(context)
         val permission = DesktopAudioAccess.hasPermission(context)
         // Enable the CarLife sink only after an explicit setting + scoped activation.
         current.usbAudioEnabled = enabled && delegated && ready && permission && usb

@@ -2,19 +2,20 @@
 .gradle/
 **/build/
 **/.kotlin/
-local.properties
 dist/
+local.properties
 *.apk
 *.aab
 *.jks
 *.keystore
 *.p12
 *.log
-*.iml
+!tools/logdiag_cases/*.log
 
 # IDE / OS
 .idea/
 .vscode/
+*.iml
 Thumbs.db
 desktop.ini
 .DS_Store

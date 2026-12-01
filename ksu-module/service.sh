@@ -6,75 +6,83 @@ watchdog_loop() {
   escape_cgroup
   log_msg "watchdog started"
 
-  # Wait for a real boot, bounded so a broken boot never leaves an immortal shell.
-  i=0
   while [ "$(getprop sys.boot_completed 2>/dev/null)" != "1" ]; do
     [ -f "$MODDIR/disable" ] || [ -f "$MODDIR/remove" ] && exit 0
-    [ "$i" -ge 300 ] && { log_msg "boot not completed after ~10 min, giving up"; exit 0; }
-    i=$((i + 1))
     sleep 2
   done
 
-  # Wait for credential-encrypted storage (BFU -> AFU) AND for PackageManager to have scanned the
-  # embedded privileged app into /system/priv-app. Both can lag behind boot_completed; both waits are
-  # bounded so a broken boot never leaves an immortal shell.
-  j=0
-  while [ "$j" -lt 200 ]; do
+  # BFU -> AFU：有界等待，全新安装还没打开过应用时 shared_prefs 不存在
+  ce_wait=0
+  while [ "$ce_wait" -lt 200 ]; do
     [ -f "$MODDIR/disable" ] || [ -f "$MODDIR/remove" ] && exit 0
-    pkg="$(find_pkg || true)"
-    ce_ok="$(getprop sys.user.0.ce_available 2>/dev/null)"
-    if [ -n "$pkg" ] && { [ "$ce_ok" = "true" ] || [ -d "/data/user/0/$pkg/shared_prefs" ] || [ -d "/data/data/$pkg/shared_prefs" ]; }; then
+    PKG="$(find_pkg || true)"
+    CE_OK="$(getprop sys.user.0.ce_available 2>/dev/null)"
+    if [ -n "$PKG" ] && { [ "$CE_OK" = "true" ] || [ -d "/data/user/0/$PKG/shared_prefs" ] || [ -d "/data/data/$PKG/shared_prefs" ]; }; then
       break
     fi
-    j=$((j + 1))
     sleep 3
+    ce_wait=$((ce_wait + 1))
   done
-  if [ "$j" -ge 200 ]; then
-    log_msg "user storage or package scan not ready after ~10 min, giving up (pkg=$(find_pkg || true))"
+  if [ "$ce_wait" -ge 200 ]; then
+    log_msg "boot wait: user storage not unlocked after ~10 min, giving up"
     exit 0
   fi
 
-  pkg="$(find_pkg || true)"
-  if [ -z "$pkg" ]; then
-    log_msg "app not installed, watchdog idle"
-    return 0
-  fi
+  sleep 3
+  apply_keepalive_pkg "$PKG"
+  apply_stay_awake "$PKG"
 
-  log_msg "relay package: $pkg"
-  apply_no_sleep
-  apply_keepalive_pkg "$pkg"
-  enable_knob_service "$pkg"
-
+  backoff=10
   ticks=0
+  last_pid=""
+
   while true; do
-    if [ -f "$MODDIR/disable" ] || [ -f "$MODDIR/remove" ]; then
-      log_msg "module disabled/removed, exiting"
-      exit 0
+    [ -f "$MODDIR/disable" ] || [ -f "$MODDIR/remove" ] && { log_msg "module disabled, exiting"; exit 0; }
+
+    PKG="$(find_pkg || true)"
+    if [ -z "$PKG" ]; then sleep 15; continue; fi
+
+    cur_pid="$(first_pid "$PKG")"
+    need_check=0
+    if [ -z "$cur_pid" ] || [ "$cur_pid" != "$last_pid" ] || [ $((ticks % 4)) -eq 0 ]; then need_check=1; fi
+    if [ "$need_check" -eq 1 ]; then
+      sleep 2
+      st="$(query_status "$PKG" || true)"
+      if status_is_ready "$st"; then
+        last_pid="$(first_pid "$PKG")"
+        apply_keepalive_pkg "$PKG"
+        apply_stay_awake "$PKG"
+        enable_accessibility "$PKG"
+        backoff=10
+      else
+        if activate_once "$PKG"; then
+          last_pid="$(first_pid "$PKG")"
+          backoff=10
+        else
+          log_msg "retry in ${backoff}s"
+          sleep "$backoff"
+          backoff=$((backoff * 2))
+          [ "$backoff" -gt 120 ] && backoff=120
+          continue
+        fi
+      fi
     fi
 
-    pkg="$(find_pkg || true)"
-    if [ -z "$pkg" ]; then
-      sleep 30
-      continue
-    fi
-
-    # Re-apply cheap, idempotent guarantees every few minutes: some ROMs reset appops on
-    # package replacement, and re-enabling the accessibility service is silent.
     ticks=$((ticks + 1))
-    if [ $((ticks % 10)) -eq 0 ]; then
-      apply_no_sleep
-      apply_keepalive_pkg "$pkg"
-      enable_knob_service "$pkg"
+    if [ $((ticks % 4)) -eq 0 ]; then
+      pid_now="$(first_pid "$PKG")"
+      if [ -n "$pid_now" ]; then
+        echo -800 >"/proc/$pid_now/oom_score_adj" 2>/dev/null || true
+        for f in /sys/fs/cgroup/uid_*/pid_"$pid_now"/cgroup.freeze /dev/freezer/*/cgroup.freeze; do
+          [ -w "$f" ] && echo 0 >"$f" 2>/dev/null || true
+        done
+      fi
+    fi
+    if [ $((ticks % 20)) -eq 0 ]; then
+      apply_stay_awake "$PKG"
       rotate_logs
     fi
-
-    pid="$(first_pid "$pkg")"
-    if [ -z "$pid" ]; then
-      log_msg "app not running, starting service"
-      am start-foreground-service -n "$pkg/com.carlife.mirror.BridgeService" >/dev/null 2>&1 || true
-    fi
-
-    sleep 30
+    sleep 15
   done
 }
 

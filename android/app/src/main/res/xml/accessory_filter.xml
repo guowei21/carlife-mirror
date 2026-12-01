@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Version intentionally omitted: do not depend on the head unit's version string. -->
+    <!-- version намеренно не указана: не зависеть от строки версии ГУ -->
     <usb-accessory
         manufacturer="Baidu"
         model="CarLife" />

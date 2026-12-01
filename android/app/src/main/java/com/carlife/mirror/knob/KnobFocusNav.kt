@@ -1,90 +1,60 @@
 package com.carlife.mirror.knob
 
 /**
- * Focus navigation for the hardware wheel over an arbitrary third-party launcher.
+ * 旋钮焦点导航的纯逻辑（无 Android 依赖，可在 JVM 上单测）。
  *
- * The ring collects every interactive node rectangle visible on screen and then answers two questions:
- * where does the ring start, and which rectangle is the next one for a given wheel step or tilt.
- * Pure logic so it can be unit tested without an emulator.
+ * 控件矩形来自无障碍节点的 `getBoundsInScreen`；排序按"从左到右、从上到下"的行网格
+ * （同一行的判定用 [ROW_BAND_PX]，避免高度不齐的卡片被拆成两行）。
  */
 object KnobFocusNav {
+    /** 同一行的纵向容差（像素）。 */
+    const val ROW_BAND_PX = 64
 
-    data class Rect(val left: Int, val top: Int, val right: Int, val bottom: Int) {
-        val width: Int get() = right - left
-        val height: Int get() = bottom - top
+    data class Node(val left: Int, val top: Int, val right: Int, val bottom: Int) {
         val cx: Int get() = (left + right) / 2
         val cy: Int get() = (top + bottom) / 2
-        val area: Long get() = width.toLong() * height
-
-        fun contains(x: Int, y: Int): Boolean = x in left until right && y in top until bottom
-        fun sameAs(o: Rect): Boolean = left == o.left && top == o.top && right == o.right && bottom == o.bottom
-    }
-
-    enum class Direction { NEXT, PREVIOUS, UP, DOWN, LEFT, RIGHT }
-
-    /** Below this a node is treated as decoration (dividers, badges) rather than a target. */
-    const val MIN_SIDE = 24
-
-    /** Nodes must be at least this large on both axes to accept focus. */
-    fun usable(r: Rect): Boolean = r.width >= MIN_SIDE && r.height >= MIN_SIDE
-
-    /**
-     * Reading order for [Direction.NEXT]: top to bottom, then left to right, with a row tolerance so a
-     * slightly misaligned icon is not pushed to the end of the list.
-     */
-    fun order(rects: List<Rect>): List<Rect> {
-        val list = rects.filter(::usable)
-        if (list.isEmpty()) return emptyList()
-        val tolerance = (list.map { it.height }.sorted()[list.size / 2] / 2).coerceAtLeast(8)
-        return list.sortedWith(compareBy<Rect> { it.cy / tolerance }.thenBy { it.cx }.thenBy { it.top })
     }
 
     /**
-     * Next target for [direction] starting from [current]. Returns the first entry when [current] is
-     * null (the ring has not been shown yet), and null when there is nothing to focus.
+     * 行优先排序：先按 top 分带（每带 [ROW_BAND_PX]），带内按 left。
+     * 输入顺序不稳定（无障碍遍历顺序随窗口层级变），所以不能依赖调用方顺序。
      */
-    fun move(rects: List<Rect>, current: Rect?, direction: Direction): Rect? {
-        val ordered = order(rects)
-        if (ordered.isEmpty()) return null
-        val idx = current?.let { c -> ordered.indexOfFirst { it.sameAs(c) } }?.takeIf { it >= 0 } ?: -1
-        return when (direction) {
-            Direction.NEXT -> ordered[(idx + 1).floorMod(ordered.size)]
-            Direction.PREVIOUS -> ordered[(if (idx <= 0) ordered.size - 1 else idx - 1)]
-            else -> nearest(ordered, current ?: ordered.first(), direction) ?: ordered[(idx + 1).floorMod(ordered.size)]
-        }
+    fun order(nodes: List<Node>): List<Node> =
+        nodes.sortedWith(compareBy({ it.top / ROW_BAND_PX }, { it.left }))
+
+    /** 旋转一步：delta > 0 顺时针（下一个），< 0 逆时针。空列表返回 -1。 */
+    fun next(count: Int, current: Int, delta: Int): Int {
+        if (count <= 0) return -1
+        if (current !in 0 until count) return if (delta >= 0) 0 else count - 1
+        val step = delta % count
+        return ((current + step) % count + count) % count
     }
 
     /**
-     * Geometric neighbour in [direction]. Score prefers nodes that are actually ahead of the current
-     * one; the perpendicular distance dominates so the ring moves row by row instead of jumping to a
-     * far-corner control just because it is marginally closer on the primary axis.
+     * 四向拨杆：在 [dx]/[dy] 指明的半平面里找"最近且方向最正"的节点，返回其下标；没有则 -1。
+     * 打分 = 主轴距离 + 副轴距离 × 2（偏离主轴越远越不吃香），平局取更近的中心。
      */
-    fun nearest(rects: List<Rect>, from: Rect, direction: Direction): Rect? {
-        var best: Rect? = null
-        var bestScore = Long.MAX_VALUE
-        for (r in rects) {
-            if (r.sameAs(from)) continue
-            val dx = r.cx - from.cx
-            val dy = r.cy - from.cy
-            val primary: Long
-            val secondary: Long
-            when (direction) {
-                Direction.RIGHT -> { if (dx <= 0) continue; primary = dx.toLong(); secondary = kotlin.math.abs(dy).toLong() }
-                Direction.LEFT -> { if (dx >= 0) continue; primary = -dx.toLong(); secondary = kotlin.math.abs(dy).toLong() }
-                Direction.DOWN -> { if (dy <= 0) continue; primary = dy.toLong(); secondary = kotlin.math.abs(dx).toLong() }
-                Direction.UP -> { if (dy >= 0) continue; primary = -dy.toLong(); secondary = kotlin.math.abs(dx).toLong() }
-                else -> continue
+    fun direction(nodes: List<Node>, current: Int, dx: Int, dy: Int): Int {
+        if (nodes.isEmpty() || current !in nodes.indices) return -1
+        val from = nodes[current]
+        var best = -1
+        var bestScore = Double.MAX_VALUE
+        for (i in nodes.indices) {
+            if (i == current) continue
+            val node = nodes[i]
+            val vx = node.cx - from.cx
+            val vy = node.cy - from.cy
+            if (dx != 0 && Integer.signum(vx) != dx) continue
+            if (dy != 0 && Integer.signum(vy) != dy) continue
+            if (dx == 0 && dy == 0) continue
+            val primary = if (dx != 0) kotlin.math.abs(vx) else kotlin.math.abs(vy)
+            val secondary = if (dx != 0) kotlin.math.abs(vy) else kotlin.math.abs(vx)
+            val score = primary + secondary * 2.0
+            if (score < bestScore) {
+                bestScore = score
+                best = i
             }
-            // Weight the cross-axis twice: staying in the same row/column reads as "natural" to a driver.
-            val score = primary + secondary * 2
-            if (score < bestScore) { bestScore = score; best = r }
         }
         return best
     }
-
-    /** Index of the rectangle containing the point, used to sync the ring with a physical touch. */
-    fun at(rects: List<Rect>, x: Int, y: Int): Rect? =
-        order(rects).firstOrNull { it.contains(x, y) }
-
-    private fun Int.floorMod(n: Int): Int = ((this % n) + n) % n
 }

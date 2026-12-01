@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Home screen: hero titles -->
+    <string name="home_title_reconnecting">Rétablissement de la connexion</string>
+    <string name="home_title_ok">Tout fonctionne</string>
+    <string name="home_title_connecting">Connexion</string>
+    <string name="home_title_ready">Prêt pour le trajet</string>
+
+    <!-- Home screen: hero subtitles -->
+    <string name="home_sub_ready">Connectez le téléphone à l\'autoradio avec un câble USB.</string>
+
+    <!-- Home screen: how to start the head unit server (bold = what to tap) -->
+
+    <!-- Home screen: stage labels -->
+
+    <!-- Home screen: stage details -->
+    <string name="home_stage_reconnecting">reconnexion</string>
+    <string name="home_stage_paused">en pause</string>
+    <string name="home_stage_connecting">connexion</string>
+    <string name="home_stage_wait_cable">en attente du câble</string>
+
+    <!-- Home screen: widgets -->
+    <string name="home_settings">Paramètres</string>
+
+    <!-- Notification -->
+    <string name="notif_video_usb">Vidéo · audio via USB</string>
+
+    <!-- Onboarding mock screens (drawn illustrations of system UI) -->
+    <string name="mock_notif_now">Headswap · maintenant</string>
+    <string name="mock_bg_activity">Économie de batterie</string>
+    <string name="mock_bg_no_limits">Aucune restriction</string>
+    <string name="mock_bg_no_limits_sub">L\'économie de batterie ne limitera pas l\'activité de l\'application en arrière-plan</string>
+    <string name="mock_bg_autostart">Démarrage automatique</string>
+    <string name="mock_bt_headunit">Autoradio</string>
+    <string name="mock_bt_connected">Connecté</string>
+    <string name="mock_loc_use">Utiliser la position</string>
+    <string name="mock_loc_use_sub">Les applications disposant de cette autorisation peuvent accéder à votre position.</string>
+    <string name="mock_usb_question">Ouvrir Headswap pour gérer l\'accessoire USB ?</string>
+    <string name="mock_usb_default">Utiliser par défaut pour cet accessoire USB</string>
+    <string name="mock_dev_title">Options pour les développeurs</string>
+    <string name="mock_dev_wifi">Débogage sans fil</string>
+    <string name="mock_dev_pair">Associer l\'appareil avec un code d\'association</string>
+    <string name="mock_about_title">À propos du téléphone</string>
+    <string name="mock_about_build">Numéro de build</string>
+    <string name="mock_about_build_sub">sur Xiaomi : « Version d\'OS »</string>
+    <string name="mock_cancel">Annuler</string>
+    <string name="mock_ok">OK</string>
+
+</resources>

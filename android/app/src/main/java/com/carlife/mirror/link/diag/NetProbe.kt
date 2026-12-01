@@ -28,7 +28,7 @@ object NetProbe {
     /** Есть ли ACCESS_LOCAL_NETWORK (до Android 17 разрешения нет, доступ к LAN открыт). */
     fun localNetworkGranted(ctx: Context): String =
         if (Build.VERSION.SDK_INT < 37) "n/a(api ${Build.VERSION.SDK_INT})"
-        else if (ctx.checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED) "granted"
+        else if (ctx.checkSelfPermission("android.permission.ACCESS_LOCAL_NETWORK") == PackageManager.PERMISSION_GRANTED) "granted"
         else "denied"
 
     fun run(ctx: Context, seconds: Int, unicast: String?) {

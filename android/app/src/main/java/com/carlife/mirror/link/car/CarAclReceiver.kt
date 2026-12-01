@@ -6,7 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.SystemClock
-import com.carlife.mirror.AppLog
+import com.carlife.mirror.protocol.AppLog
 import com.carlife.mirror.BridgeService
 import com.carlife.mirror.BuildConfig
 import com.carlife.mirror.link.diag.WLog

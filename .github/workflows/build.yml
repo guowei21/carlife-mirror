@@ -2,13 +2,13 @@ name: Build CarLife Mirror
 
 on:
   push:
-    branches: [main]
+    branches: ["**"]
   workflow_dispatch:
     inputs:
       variant:
         description: "Build variant"
         required: true
-        default: "debug"
+        default: "both"
         type: choice
         options: [debug, release-unsigned, both]
 
@@ -32,7 +32,7 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Android SDK (API 37.0)
+      - name: Set up Android SDK (API 35)
         run: |
           set -euo pipefail
           SDK="$ANDROID_HOME"
@@ -45,76 +45,45 @@ jobs:
           export ANDROID_SDK_ROOT="$SDK"
           sdkm="$SDK/cmdline-tools/latest/bin/sdkmanager"
           { yes 2>/dev/null || true; } | "$sdkm" --licenses >/dev/null 2>&1 || true
-          { yes 2>/dev/null || true; } | "$sdkm" --install "platform-tools" "platforms;android-37.0" "build-tools;36.0.0" "build-tools;37.0.0"
+          { yes 2>/dev/null || true; } | "$sdkm" --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-home-cache-cleanup: true
 
-      - name: Verify KSU module scripts
+      - name: Validate module scripts
         run: |
           set -euo pipefail
           for f in ksu-module/*.sh; do
             sed -i 's/\r$//' "$f"
             sh -n "$f"
-            chmod 0755 "$f"
+            echo "sh -n OK: $f"
           done
           sed -i 's/\r$//' ksu-module/module.prop
-          chmod 0644 ksu-module/module.prop
 
-      - name: Run unit tests & build APK
+      - name: Unit tests & APK
         working-directory: android
         run: |
           set -euo pipefail
           chmod +x ./gradlew
           ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
-          VARIANT="${{ inputs.variant || 'debug' }}"
+          VARIANT="${{ inputs.variant || 'both' }}"
           if [ "$VARIANT" = "debug" ] || [ "$VARIANT" = "both" ]; then
             ./gradlew :app:assembleDebug --no-daemon --stacktrace
           fi
-          # The module always embeds the release build so a system-app install never ships debuggable code.
-          ./gradlew :app:assembleRelease --no-daemon --stacktrace
+          if [ "$VARIANT" = "release-unsigned" ] || [ "$VARIANT" = "both" ]; then
+            ./gradlew :app:assembleRelease --no-daemon --stacktrace
+          fi
           mkdir -p ../dist
           find app/build/outputs/apk -name "*.apk" -exec cp -v {} ../dist/ \;
           ls -lh ../dist
 
-      - name: Embed APK into the KSU module as a system privileged app
-        run: |
-          set -euo pipefail
-          # A system-partition package must be signed, even on a userdebug build. Sign the release APK
-          # with a throwaway key: PackageManager only requires *a* consistent signature for /system apps,
-          # and the module is reflashed as a whole on every update, so the key never has to outlive a build.
-          keytool -genkeypair -keystore /tmp/cm-sys.keystore -storepass android -keypass android \
-            -alias cm -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=CarLife Mirror System, OU=Module, O=Local, L=NA, ST=NA, C=NA" >/dev/null 2>&1
-          ks="${ANDROID_HOME}/build-tools/37.0.0"
-          "$ks/zipalign" -f -p 4 android/app/build/outputs/apk/release/app-release-unsigned.apk /tmp/cm-aligned.apk
-          "$ks/apksigner" sign --ks /tmp/cm-sys.keystore --ks-pass pass:android --key-pass pass:android \
-            --out /tmp/cm-signed.apk /tmp/cm-aligned.apk
-          "$ks/apksigner" verify --print-certs /tmp/cm-signed.apk | head -n 2
-          # KernelSU / Magisk magic-mount everything under system/ on top of the real /system, so a
-          # package placed in system/priv-app becomes a privileged system app without any install step.
-          mkdir -p ksu-module/system/priv-app/CarLifeMirror ksu-module/system/etc/permissions
-          cp /tmp/cm-signed.apk ksu-module/system/priv-app/CarLifeMirror/CarLifeMirror.apk
-          cat > ksu-module/system/etc/permissions/privapp-permissions-CarLifeMirror.xml <<'XML'
-          <?xml version="1.0" encoding="utf-8"?>
-          <permissions>
-              <privapp-permissions package="com.carlife.mirror">
-                  <permission name="android.permission.CAPTURE_AUDIO_OUTPUT"/>
-                  <permission name="android.permission.MODIFY_AUDIO_ROUTING"/>
-                  <permission name="android.permission.MEDIA_CONTENT_CONTROL"/>
-                  <permission name="android.permission.INJECT_EVENTS"/>
-                  <permission name="android.permission.INTERACT_ACROSS_USERS_FULL"/>
-                  <permission name="android.permission.MANAGE_USB"/>
-              </privapp-permissions>
-          </permissions>
-          XML
-          ls -lh ksu-module/system/priv-app/CarLifeMirror/
-
       - name: Package KernelSU / Magisk / APatch module
         run: |
           set -euo pipefail
+          chmod 0755 ksu-module/*.sh
+          chmod 0644 ksu-module/module.prop
           mkdir -p dist
           (cd ksu-module && zip -r ../dist/carlife-mirror-ksu.zip .)
           ls -lh dist

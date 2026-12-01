@@ -1,563 +1,621 @@
+// 宿主/绑定交付套路移植自 SadykovIV/headswap_desk (GPL-3.0), author Ildar Sadykov
+// （app_process 起进程、系统 Context、经 ContentProvider 把 binder 交给应用、按应用 death 收尾）。
 package com.carlife.mirror.mirror
 
 import android.content.AttributionSource
-import android.graphics.Point
+import android.content.Context
+import android.content.ContextWrapper
 import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
-import android.hardware.display.VirtualDisplayConfig
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.os.Looper
 import android.os.Process
+import android.util.SparseArray
 import android.view.Display
-import android.view.InputDevice
-import android.view.KeyCharacterMap
-import android.view.KeyEvent
-import android.view.MotionEvent
+import android.graphics.Point
 import android.view.Surface
 import androidx.annotation.Keep
-import com.carlife.mirror.dex.IMirrorHost
 import com.carlife.mirror.input.DisplayRotationMath
+import com.carlife.mirror.input.Uinput
+import com.carlife.mirror.input.UinputTouchEvents
+import com.carlife.mirror.root.RootHostPolicy
 import java.io.File
-import java.lang.reflect.Method
 import kotlin.system.exitProcess
 
 /**
- * Root-side mirror producer, launched by [MirrorLauncher] as
- * `app_process / com.carlife.mirror.mirror.MirrorHostMain --package <pkg> --pid <pid>`.
+ * 主屏镜像 root 宿主（`app_process` 起，uid 0 或 2000，脱离应用 cgroup）。
  *
- * Why a separate root process instead of the app:
- * - Android 14-16 removed `SurfaceControl.createDisplay`; mirroring display 0 without a
- *   MediaProjection prompt uses `DisplayManager.createVirtualDisplay(VirtualDisplayConfig)` with
- *   `VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR` (requiring `CAPTURE_VIDEO_OUTPUT` / uid 0), falling back to
- *   `SurfaceControl.createDisplay` only on older Android 13 builds.
- * - Input is injected from here as well: uid 0 may call `InputManagerGlobal.injectInputEvent` for
- *   display 0 at any time, including while the panel is off or the app is in the background.
+ * 职责三件，全部与"主屏"有关，不建副屏、不跑桌面：
+ * 1. **抓屏**：`SurfaceControl.createDisplay` + `setDisplayLayerStack(token, 0)` +
+ *    `setDisplaySurface(token, 编码器输入面)`，直接镜像主屏合成层 —— 不产生第二个逻辑 Display，
+ *    不影响输入法与弹窗，安全页面照抓。系统一旦移除该隐藏 API，自动退到
+ *    `DisplayManager.createVirtualDisplay(AUTO_MIRROR)`。
+ * 2. **触摸**：`/dev/uinput` 建一块 `BUS_VIRTUAL` 多点触摸屏（系统命令 uinput 的 `Device` 类），
+ *    按面板尺寸开绝对轴，注入前用 [DisplayRotationMath] 把内容帧坐标反变换回面板坐标。
+ * 3. **按键**：`input keyevent` 打到 display 0。
  *
- * Nothing in this file is reachable from the app's own process; it only talks through [IMirrorHost].
+ * 应用进程死了宿主自己收尾（[lifetime] 的 DeathRecipient）；应用还活着时宿主常驻，重连秒恢复。
  */
 @Keep
-class MirrorHostMain private constructor(private val args: Args) {
+class MirrorHostMain private constructor(private val args: RootHostPolicy.Args) {
+    private val user get() = Process.myUid() / 100000
+    private val notes = ArrayList<String>()
+    private var appUid = -1
+    private lateinit var context: Context
+    @Volatile private var lastError = ""
+    private val mirrors = HashMap<Int, Mir>()
+    private var seq = 0
+    private var touch: TouchDevice? = null
 
-    private val lock = Any()
-    private var virtualDisplay: VirtualDisplay? = null
-    private var displayToken: IBinder? = null
-    private var surface: Surface? = null
-    private var frameW = 0
-    private var frameH = 0
-    private var frameDensity = 240
-    private var logicalW = 0
-    private var logicalH = 0
-    private var rotation = DisplayRotationMath.ROTATION_90
-    private var lastError = ""
-    private var mirrorMode = "none"
-    private var injectedTouch = 0L
-    private var injectedKey = 0L
+    private class Mir(
+        val id: Int,
+        val surface: Surface,
+        /** SurfaceControl 显示 token（主路径）。 */
+        val scToken: IBinder?,
+        /** AUTO_MIRROR 虚拟屏（回退路径）。 */
+        val vd: VirtualDisplay?,
+        val lifetime: IBinder,
+        val death: IBinder.DeathRecipient,
+        val contentW: Int,
+        val contentH: Int,
+    )
 
-    private val binder = object : IMirrorHost.Stub() {
-
-        override fun start(surface: Surface?, width: Int, height: Int, density: Int, rotation: Int): Int =
-            synchronized(lock) { startLocked(surface, width, height, density, rotation) }
-
-        override fun resize(width: Int, height: Int, density: Int, rotation: Int) =
-            synchronized(lock) { resizeLocked(width, height, density, rotation) }
-
-        override fun stop() = synchronized(lock) { releaseLocked() }
-
-        override fun status(): String = synchronized(lock) { statusLocked() }
-
-        override fun injectTouch(action: Int, actionIndex: Int, ids: IntArray?, xs: FloatArray?, ys: FloatArray?) {
-            if (ids == null || xs == null || ys == null) return
-            injectTouchInternal(action, actionIndex, ids, xs, ys)
-        }
-
-        override fun injectKey(action: Int, keycode: Int) = injectKeyInternal(action, keycode)
+    @Synchronized
+    private fun note(text: String) {
+        if (notes.size < 80) notes += text
+        println("MIRRORHOST $text")
     }
-
-    // --- lifecycle ---
 
     private fun run() {
         val uid = Process.myUid()
-        note("start uid=$uid sdk=${Build.VERSION.SDK_INT} pkg=${args.packageName} appPid=${args.appPid}")
-        check(uid == 0 || uid == SHELL_UID) { "mirror host needs uid 0 or $SHELL_UID, got $uid" }
-        if (Looper.getMainLooper() == null) {
-            @Suppress("DEPRECATION")
-            Looper.prepareMainLooper()
-        }
+        check(uid == 0 || uid == ROOT_HOST_UID) { "需要 uid 0 或 2000，而不是 $uid" }
+        if (Looper.getMainLooper() == null) @Suppress("DEPRECATION") Looper.prepareMainLooper()
+        note(
+            "sdk=${Build.VERSION.SDK_INT} uid=$uid pid=${Process.myPid()} " +
+                "uinput=${File(Uinput.DEV_UINPUT).let { "${it.exists()}/${it.canWrite()}" }}",
+        )
+        context = runCatching { ShellContext(systemContext()) }
+            .onFailure { note("系统 Context 不可用: ${it.describe()}") }
+            .getOrThrow()
+        runCatching { note("面板=${panelSize()} 逻辑屏=${logicalSize()} 密度=${density()}") }
         if (!deliver()) exitProcess(2)
         Looper.loop()
     }
 
-    /**
-     * Hand the binder to the app through its ContentProvider, exactly like a shell user service does:
-     * getContentProviderExternal -> IContentProvider.call -> remove. Going through the provider (rather
-     * than a plain bindService) keeps the app from being started just to publish a binder.
-     */
+    // ---------- 系统 Context（同 Shizuku 的 UserService 套路：ActivityThread.systemMain） ----------
+
+    private fun systemContext(): Context {
+        val at = Class.forName("android.app.ActivityThread")
+        val thread = at.getMethod("systemMain").invoke(null)
+        return at.getMethod("getSystemContext").invoke(thread) as Context
+    }
+
+    private class ShellContext(base: Context) : ContextWrapper(base) {
+        override fun getPackageName() = SHELL_PACKAGE
+        override fun getOpPackageName() = SHELL_PACKAGE
+        override fun getApplicationContext(): Context = this
+        override fun getAttributionSource(): AttributionSource =
+            AttributionSource.Builder(Process.myUid()).setPackageName(SHELL_PACKAGE).build()
+    }
+
+    // ---------- 几何 ----------
+
+    private fun defaultDisplay(): Display? = runCatching {
+        context.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+    }.getOrNull()
+
+    /** 面板原生尺寸（不受 `wm size` 覆盖影响）。 */
+    private fun panelSize(): Pair<Int, Int> = runCatching {
+        val d = checkNotNull(defaultDisplay()) { "没有 display 0" }
+        val mode = d.mode
+        mode.physicalWidth to mode.physicalHeight
+    }.getOrDefault(1080 to 2400)
+
+    /** 逻辑尺寸（`wm size` 覆盖之后）。SurfaceControl 投影的源矩形用它。 */
+    @Suppress("DEPRECATION")
+    private fun logicalSize(): Pair<Int, Int> = runCatching {
+        val d = checkNotNull(defaultDisplay()) { "没有 display 0" }
+        val point = Point()
+        d.getRealSize(point)
+        point.x to point.y
+    }.getOrDefault(panelSize())
+
+    private fun density(): Int = runCatching {
+        val d = defaultDisplay()
+        if (d != null) {
+            val dm = android.util.DisplayMetrics()
+            @Suppress("DEPRECATION") d.getRealMetrics(dm)
+            if (dm.densityDpi > 0) return@runCatching dm.densityDpi
+        }
+        context.resources.displayMetrics.densityDpi
+    }.getOrDefault(320)
+
+    private fun rotation(): Int = runCatching { defaultDisplay()?.rotation ?: 0 }.getOrDefault(0)
+
+    // ---------- binder ----------
+
+    private val binder = object : IMirrorHost.Stub() {
+        private fun requireApp() {
+            if (getCallingUid() != appUid) throw SecurityException("只允许本应用调用")
+        }
+
+        override fun status(): String {
+            requireApp()
+            return synchronized(this@MirrorHostMain) {
+                (notes.joinToString("; ") + "; mirrors=${mirrors.size}").take(2000)
+            }
+        }
+
+        override fun lastError(): String {
+            requireApp()
+            return lastError
+        }
+
+        override fun createMirror(surface: Surface, lifetime: IBinder, width: Int, height: Int): Int {
+            requireApp()
+            synchronized(this@MirrorHostMain) {
+                if (mirrors.isNotEmpty()) {
+                    // 一次只允许一个生产者：旧镜像一定是上一条会话的残留，先彻底释放。
+                    note("已有镜像 ${mirrors.keys}，先释放")
+                    for (id in mirrors.keys.toList()) releaseMirrorInternal(id)
+                }
+                return try {
+                    require(surface.isValid) { "编码器 Surface 不可用" }
+                    require(width > 1 && height > 1) { "内容帧尺寸非法 ${width}x$height" }
+                    require(lifetime.isBinderAlive) { "应用已经停止" }
+                    val id = ++seq
+                    lateinit var death: IBinder.DeathRecipient
+                    death = IBinder.DeathRecipient {
+                        Thread({
+                            runCatching { synchronized(this@MirrorHostMain) { releaseMirrorInternal(id) } }
+                        }, "mirror-owner-death").apply { isDaemon = true }.start()
+                    }
+                    lifetime.linkToDeath(death, 0)
+                    var token: IBinder? = null
+                    var vd: VirtualDisplay? = null
+                    try {
+                        token = createSurfaceControlMirror(surface, width, height)
+                        if (token == null) vd = createAutoMirrorDisplay(surface, width, height)
+                        val panel = panelSize()
+                        ensureTouch(panel.first, panel.second)
+                    } catch (e: Throwable) {
+                        token?.let { runCatching { destroySurfaceControlMirror(it) } }
+                        runCatching { vd?.release() }
+                        runCatching { surface.release() }
+                        runCatching { lifetime.unlinkToDeath(death, 0) }
+                        throw e
+                    }
+                    mirrors[id] = Mir(id, surface, token, vd, lifetime, death, width, height)
+                    note(
+                        "镜像 $id 就绪: 路径=${if (token != null) "SurfaceControl(layerStack 0)" else "AUTO_MIRROR"} " +
+                            "内容=${width}x$height 旋转=${rotation()} 面板=${panelSize()}",
+                    )
+                    id
+                } catch (e: Throwable) {
+                    lastError = e.describe()
+                    note("镜像未建立: $lastError")
+                    -1
+                }
+            }
+        }
+
+        override fun releaseMirror(id: Int) {
+            requireApp()
+            synchronized(this@MirrorHostMain) { releaseMirrorInternal(id) }
+        }
+
+        override fun injectTouch(action: Int, actionIndex: Int, pointerIds: IntArray, xs: FloatArray, ys: FloatArray) {
+            if (getCallingUid() != appUid) return
+            val devices = synchronized(this@MirrorHostMain) { touch } ?: return
+            if (pointerIds.isEmpty() || xs.size != pointerIds.size || ys.size != pointerIds.size) return
+            if (pointerIds.size > UinputTouchEvents.MAX_SLOTS) return
+            val mir = synchronized(this@MirrorHostMain) { mirrors.values.firstOrNull() } ?: return
+            val rot = rotation()
+            val (lw, lh) = logicalSize()
+            val mappedX = FloatArray(xs.size)
+            val mappedY = FloatArray(ys.size)
+            for (i in xs.indices) {
+                val (px, py) = DisplayRotationMath.map(
+                    xs[i], ys[i], mir.contentW, mir.contentH, devices.width, devices.height, rot, lw, lh,
+                )
+                mappedX[i] = px
+                mappedY[i] = py
+            }
+            val triplets = devices.events.convert(action, actionIndex, pointerIds, mappedX, mappedY, devices.width, devices.height)
+            if (triplets.isEmpty()) return
+            runCatching { devices.inject(triplets) }.onFailure { lastError = it.describe() }
+        }
+
+        override fun injectLogicalTap(x: Float, y: Float, screenW: Int, screenH: Int) {
+            requireApp()
+            val devices = synchronized(this@MirrorHostMain) { touch } ?: return
+            if (screenW <= 1 || screenH <= 1) return
+            val rot = rotation()
+            val (lw, lh) = logicalSize()
+            val (px, py) = DisplayRotationMath.map(x, y, screenW, screenH, devices.width, devices.height, rot, lw, lh)
+            val ids = intArrayOf(0)
+            val mxs = floatArrayOf(px)
+            val mys = floatArrayOf(py)
+            runCatching {
+                val down = devices.events.convert(0, 0, ids, mxs, mys, devices.width, devices.height) // ACTION_DOWN=0
+                if (down.isNotEmpty()) devices.inject(down)
+                val up = devices.events.convert(1, 0, ids, mxs, mys, devices.width, devices.height)   // ACTION_UP=1
+                if (up.isNotEmpty()) devices.inject(up)
+            }.onFailure { lastError = it.describe() }
+        }
+
+        override fun sendKey(keycode: Int) {
+            requireApp()
+            if (keycode <= 0) return
+            runCatching {
+                val p = ProcessBuilder("/system/bin/input", "keyevent", keycode.toString())
+                    .redirectErrorStream(true).start()
+                p.waitFor()
+                if (p.exitValue() != 0) lastError = "input keyevent $keycode 退出码 ${p.exitValue()}"
+            }.onFailure { lastError = it.describe() }
+        }
+
+        override fun applyDisplay(outW: Int, outH: Int, density: Int, userRotation: Int, keepAwake: Boolean, pkg: String): Boolean {
+            requireApp()
+            if (outW < 320 || outH < 240) return false
+            val (pw, ph) = panelSize()
+            val (wmW, wmH) = DisplayRotationMath.wmSizeForNaturalPanel(pw, ph, outW, outH)
+            val dpi = density.coerceIn(120, 640)
+            val rot = if (userRotation == 3) 3 else 1
+            val script = buildString {
+                append("wm size ${wmW}x${wmH}; ")
+                append("wm density $dpi; ")
+                append("settings put system accelerometer_rotation 0; ")
+                append("settings put system user_rotation $rot")
+                if (keepAwake) {
+                    append("; svc power stayon true")
+                    append("; settings put system screen_off_timeout 2147483647")
+                    if (pkg.isNotEmpty()) {
+                        append("; dumpsys deviceidle whitelist +$pkg")
+                        append("; am set-standby-bucket $pkg active")
+                    }
+                }
+            }
+            val ok = execShell(script)
+            note("applyDisplay ${wmW}x${wmH}@${dpi}dpi rot=$rot (panel=${pw}x${ph}) ok=$ok")
+            return ok
+        }
+
+        override fun restoreDisplay(): Boolean {
+            requireApp()
+            val ok = execShell("wm size reset; wm density reset; settings put system user_rotation 0; settings put system accelerometer_rotation 1")
+            note("restoreDisplay ok=$ok")
+            return ok
+        }
+
+        override fun wakeDisplay() {
+            requireApp()
+            execShell("input keyevent 224")
+        }
+
+        override fun shutdown() {
+            requireApp()
+            note("收到替代宿主退出通知，清理后退出")
+            Thread({
+                runCatching {
+                    synchronized(this@MirrorHostMain) {
+                        mirrors.keys.toList().forEach(::releaseMirrorInternal)
+                        touch?.close()
+                        touch = null
+                    }
+                }
+                exitProcess(0)
+            }, "mirror-host-shutdown").apply { isDaemon = true }.start()
+        }
+    }
+
+    private fun execShell(cmd: String): Boolean = runCatching {
+        val p = ProcessBuilder("/system/bin/sh", "-c", cmd).redirectErrorStream(true).start()
+        val out = p.inputStream.bufferedReader().use { it.readText() }.trim()
+        p.waitFor()
+        if (p.exitValue() != 0) {
+            lastError = "sh exit=${p.exitValue()} $out".take(200)
+            false
+        } else true
+    }.getOrElse {
+        lastError = it.describe()
+        false
+    }
+
+    // ---------- 路径 1：SurfaceControl 直接镜像主屏 ----------
+
+    private fun createSurfaceControlMirror(surface: Surface, width: Int, height: Int): IBinder? {
+        return try {
+            val sc = Class.forName("android.view.SurfaceControl")
+            val token = sc.getMethod("createDisplay", String::class.java, Boolean::class.javaPrimitiveType)
+                .invoke(null, MIRROR_NAME, true) as? IBinder
+            if (token == null) {
+                note("SurfaceControl.createDisplay 返回 null")
+                return null
+            }
+            try {
+                val tx = checkNotNull(sc.getMethod("openTransaction").invoke(null)) { "openTransaction 返回 null" }
+                val txc = tx.javaClass
+                txc.getMethod("setDisplaySurface", IBinder::class.java, Surface::class.java).invoke(tx, token, surface)
+                txc.getMethod("setDisplayLayerStack", IBinder::class.java, Int::class.javaPrimitiveType).invoke(tx, token, 0)
+                val (lw, lh) = logicalSize()
+                txc.getMethod(
+                    "setDisplayProjection", IBinder::class.java, Int::class.javaPrimitiveType,
+                    Rect::class.java, Rect::class.java,
+                ).invoke(tx, token, 0, Rect(0, 0, lw, lh), Rect(0, 0, width, height))
+                runCatching { txc.getMethod("close").invoke(tx) }
+                    .recoverCatching { sc.getMethod("closeTransaction").invoke(null) }
+                note("SurfaceControl: layerStack=0 源=${lw}x$lh -> 目标=${width}x$height")
+                token
+            } catch (e: Throwable) {
+                runCatching { destroySurfaceControlMirror(token) }
+                note("SurfaceControl 事务失败: ${e.describe()}")
+                null
+            }
+        } catch (e: Throwable) {
+            note("SurfaceControl 不可用: ${e.describe()}")
+            null
+        }
+    }
+
+    private fun destroySurfaceControlMirror(token: IBinder) {
+        runCatching {
+            Class.forName("android.view.SurfaceControl")
+                .getMethod("destroyDisplay", IBinder::class.java)
+                .invoke(null, token)
+            note("SurfaceControl 镜像已销毁")
+        }.onFailure { note("SurfaceControl 销毁失败: ${it.describe()}") }
+    }
+
+    // ---------- 路径 2：AUTO_MIRROR 虚拟屏 ----------
+
+    private fun createAutoMirrorDisplay(surface: Surface, width: Int, height: Int): VirtualDisplay {
+        val dm = checkNotNull(context.getSystemService(DisplayManager::class.java)) { "没有 DisplayManager" }
+        val density = density()
+        val vd = checkNotNull(
+            dm.createVirtualDisplay(MIRROR_NAME, width, height, density, surface, FLAG_AUTO_MIRROR, null, null),
+        ) { "createVirtualDisplay 返回 null" }
+        note("AUTO_MIRROR: display=${vd.display.displayId} ${width}x$height @$density")
+        return vd
+    }
+
+    // ---------- 释放 ----------
+
+    private fun releaseMirrorInternal(id: Int) {
+        val mir = mirrors.remove(id) ?: return
+        mir.scToken?.let { runCatching { destroySurfaceControlMirror(it) } }
+        runCatching { mir.vd?.release() }
+        runCatching { mir.lifetime.unlinkToDeath(mir.death, 0) }
+        // 先拆生产者再放 Surface：顺序反了会在 SurfaceFlinger 里留下悬空 buffer。
+        runCatching { mir.surface.release() }
+        if (mirrors.isEmpty()) {
+            touch?.close()
+            touch = null
+        }
+        note("镜像 $id 已释放，剩余=${mirrors.size}")
+    }
+
+    // ---------- uinput 触摸屏 ----------
+
+    private fun ensureTouch(panelW: Int, panelH: Int) {
+        val current = touch
+        if (current != null && current.width == panelW && current.height == panelH) return
+        current?.close()
+        touch = TouchDevice.open(0, panelW, panelH).also { note("触摸屏就绪 ${panelW}x$panelH") }
+    }
+
+    /** 系统命令 uinput 的 `Device` 封装：multitouch 协议 B，`BUS_VIRTUAL`。 */
+    private class TouchDevice private constructor(
+        private val device: Any,
+        private val injectMethod: java.lang.reflect.Method,
+        val width: Int,
+        val height: Int,
+    ) {
+        val events = UinputTouchEvents()
+
+        fun inject(triplets: IntArray) {
+            if (injectMethod.parameterTypes.size == 1) injectMethod.invoke(device, triplets)
+            else injectMethod.invoke(device, triplets, 0L)
+        }
+
+        fun close() {
+            runCatching { device.javaClass.getMethod("close").invoke(device) }
+        }
+
+        companion object {
+            fun open(displayId: Int, width: Int, height: Int): TouchDevice {
+                val loader = runCatching { uinputLoader() }.getOrElse { throw IllegalStateException("uinput.jar 加载器不可用: ${it.describe()}") }
+                val deviceClass = Class.forName("com.android.commands.uinput.Device", true, loader)
+                val absInfoClass = Class.forName("src.com.android.commands.uinput.InputAbsInfo", true, loader)
+                val ctor = deviceClass.constructors.firstOrNull { it.parameterTypes.size == 9 || it.parameterTypes.size == 10 }
+                    ?: error("没有已知的 Device 构造: ${deviceClass.constructors.joinToString { it.parameterTypes.size.toString() }}")
+                val inject = deviceClass.methods.firstOrNull { it.name == "injectEvent" && it.parameterTypes.firstOrNull() == IntArray::class.java }
+                    ?: error("没有 Device.injectEvent")
+
+                fun absInfo(max: Int): Any = absInfoClass.getConstructor().newInstance().also { info ->
+                    absInfoClass.getField("minimum").setInt(info, 0)
+                    absInfoClass.getField("maximum").setInt(info, max)
+                    absInfoClass.getField("resolution").setInt(info, 0)
+                }
+
+                val port = "carlife-mirror-touch"
+                val name = "CarLife Mirror Touch"
+                runCatching { associate(port, uniqueId(displayId)) }
+                val config = SparseArray<IntArray>().apply {
+                    put(Uinput.UI_SET_EVBIT, intArrayOf(Uinput.EV_SYN, Uinput.EV_KEY, Uinput.EV_ABS))
+                    put(Uinput.UI_SET_KEYBIT, intArrayOf(Uinput.BTN_TOUCH))
+                    put(
+                        Uinput.UI_SET_ABSBIT,
+                        intArrayOf(
+                            Uinput.ABS_X, Uinput.ABS_Y, Uinput.ABS_MT_SLOT,
+                            Uinput.ABS_MT_POSITION_X, Uinput.ABS_MT_POSITION_Y, Uinput.ABS_MT_TRACKING_ID,
+                        ),
+                    )
+                    put(Uinput.UI_SET_PROPBIT, intArrayOf(Uinput.INPUT_PROP_DIRECT))
+                }
+                val abs = SparseArray<Any>().apply {
+                    put(Uinput.ABS_X, absInfo(width - 1))
+                    put(Uinput.ABS_Y, absInfo(height - 1))
+                    put(Uinput.ABS_MT_POSITION_X, absInfo(width - 1))
+                    put(Uinput.ABS_MT_POSITION_Y, absInfo(height - 1))
+                    put(Uinput.ABS_MT_SLOT, absInfo(UinputTouchEvents.MAX_SLOTS - 1))
+                    put(Uinput.ABS_MT_TRACKING_ID, absInfo(65535))
+                }
+                val device = if (ctor.parameterTypes.size == 10) {
+                    ctor.newInstance(displayId, name, Uinput.VID, Uinput.PID, 1, Uinput.BUS_VIRTUAL, config, 0, abs, port)
+                } else {
+                    ctor.newInstance(displayId, name, Uinput.VID, Uinput.PID, Uinput.BUS_VIRTUAL, config, 0, abs, port)
+                }
+                return TouchDevice(device, inject, width, height)
+            }
+
+            /**
+             * 系统命令 uinput 在共享 CLASSPATH 里会拿到隔离 namespace（libuinputcommand_jni 加载不上），
+             * 所以单独建一个只看系统 jar、共享 library namespace 的加载器。
+             */
+            @Volatile private var cachedLoader: ClassLoader? = null
+
+            private fun uinputLoader(): ClassLoader {
+                cachedLoader?.let { return it }
+                synchronized(this) {
+                    cachedLoader?.let { return it }
+                    val factory = Class.forName("com.android.internal.os.ClassLoaderFactory")
+                    val create = factory.getMethod(
+                        "createClassLoader", String::class.java, String::class.java, String::class.java,
+                        ClassLoader::class.java, Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType, String::class.java,
+                    )
+                    val libs = System.getProperty("java.library.path").orEmpty().ifEmpty { "/system/lib64:/system/lib" }
+                    val loader = create.invoke(
+                        null, Uinput.UINPUT_JAR, libs, libs, ClassLoader.getSystemClassLoader().parent,
+                        Build.VERSION.SDK_INT, true, null,
+                    ) as ClassLoader
+                    cachedLoader = loader
+                    return loader
+                }
+            }
+
+            private fun uniqueId(displayId: Int): String {
+                val global = Class.forName("android.hardware.display.DisplayManagerGlobal")
+                    .getMethod("getInstance").invoke(null)!!
+                val info = global.javaClass.getMethod("getDisplayInfo", Int::class.javaPrimitiveType).invoke(global, displayId)
+                    ?: error("display $displayId 不存在")
+                return checkNotNull(info.javaClass.getField("uniqueId").get(info) as String?) { "display $displayId 没有 uniqueId" }
+            }
+
+            private fun inputManager(): Any = Class.forName("android.hardware.input.IInputManager\$Stub")
+                .getMethod("asInterface", IBinder::class.java)
+                .invoke(null, systemService("input"))!!
+
+            private fun associate(port: String, unique: String) {
+                val im = inputManager()
+                val method = listOf("addUniqueIdAssociation", "addUniqueIdAssociationByPort").firstNotNullOfOrNull { n ->
+                    runCatching { im.javaClass.getMethod(n, String::class.java, String::class.java) }.getOrNull()
+                } ?: error("没有 addUniqueIdAssociation")
+                method.invoke(im, port, unique)
+            }
+        }
+    }
+
+    // ---------- binder 交付（同 Shizuku / VdmHostProvider：getContentProviderExternal -> call -> remove） ----------
+
     private fun deliver(): Boolean {
+        if (!appAlive()) {
+            note("应用进程 ${args.appPid} 已结束")
+            return false
+        }
         return try {
             val reply = providerCall(Bundle().apply {
-                putBinder(MirrorHostProvider.EXTRA_HOST, binder.asBinder())
-                putString(MirrorHostProvider.EXTRA_STATUS, "宿主已就绪 uid=$uidLabel")
-                putInt(MirrorHostProvider.EXTRA_PID, Process.myPid())
+                putBinder(RootHostPolicy.EXTRA_HOST, binder)
+                putString(RootHostPolicy.EXTRA_STATUS, notes.joinToString("; "))
             })
-            if (reply?.getBoolean(MirrorHostProvider.EXTRA_ACCEPTED) != true) {
-                note("app refused the binder")
+            val client = reply?.getBinder(RootHostPolicy.EXTRA_CLIENT)
+            if (reply?.getBoolean(RootHostPolicy.EXTRA_ACCEPTED) != true || client == null) {
+                note("应用拒绝了宿主")
                 return false
             }
-            note("binder delivered to ${args.packageName}")
+            client.linkToDeath({
+                note("应用进程结束，宿主退出")
+                synchronized(this) { mirrors.keys.toList().forEach(::releaseMirrorInternal) }
+                exitProcess(0)
+            }, 0)
+            note("binder 已交给应用 uid=$appUid")
             true
         } catch (e: Throwable) {
-            note("delivery failed: ${describe(e)}")
+            note("交付失败: ${e.describe()}")
             false
         }
     }
 
     private fun providerCall(extras: Bundle): Bundle? {
-        val authority = MirrorHostProvider.authority(args.packageName)
-        val am = Class.forName("android.app.IActivityManager\$Stub")
-            .getMethod("asInterface", IBinder::class.java)
-            .invoke(null, service("activity"))
+        check(appAlive()) { "应用进程 ${args.appPid} 已结束" }
+        val authority = args.packageName + RootHostPolicy.AUTHORITY_SUFFIX
+        val am = Class.forName("android.app.IActivityManager\$Stub").getMethod("asInterface", IBinder::class.java)
+            .invoke(null, systemService("activity"))!!
         try {
             val holder = am.javaClass.getMethod(
-                "getContentProviderExternal",
-                String::class.java,
-                Int::class.javaPrimitiveType,
-                IBinder::class.java,
-                String::class.java,
-            ).invoke(am, authority, user, null, TAG)
-                ?: error("provider $authority not found")
+                "getContentProviderExternal", String::class.java, Int::class.javaPrimitiveType,
+                IBinder::class.java, String::class.java,
+            ).invoke(am, authority, user, null, "carlife-mirror-host")
+                ?: error("provider $authority 不存在")
             val info = holder.javaClass.getField("info").get(holder) as android.content.pm.ProviderInfo
-            check(info.packageName == args.packageName) { "provider belongs to ${info.packageName}" }
-            check(args.appUid < 0 || info.applicationInfo.uid == args.appUid) { "app uid changed" }
-            val provider = checkNotNull(holder.javaClass.getField("provider").get(holder)) { "provider silent" }
+            check(info.packageName == args.packageName) { "provider 属于别的包 ${info.packageName}" }
+            appUid = info.applicationInfo.uid
+            val provider = checkNotNull(holder.javaClass.getField("provider").get(holder)) { "provider 没有响应" }
             val call = Class.forName("android.content.IContentProvider").getMethod(
-                "call",
-                AttributionSource::class.java,
-                String::class.java,
-                String::class.java,
-                String::class.java,
-                Bundle::class.java,
+                "call", AttributionSource::class.java, String::class.java, String::class.java,
+                String::class.java, Bundle::class.java,
             )
-            val source = AttributionSource.Builder(Process.myUid()).setPackageName(args.packageName).build()
-            return call.invoke(provider, source, authority, MirrorHostProvider.METHOD_HOST, null, extras) as Bundle?
+            val pkg = if (Process.myUid() == 0) "root" else SHELL_PACKAGE
+            return call.invoke(
+                provider,
+                AttributionSource.Builder(Process.myUid()).setPackageName(pkg).build(),
+                authority, RootHostPolicy.METHOD, null, extras,
+            ) as Bundle?
         } finally {
             runCatching {
                 am.javaClass.getMethod(
-                    "removeContentProviderExternalAsUser",
-                    String::class.java,
-                    IBinder::class.java,
+                    "removeContentProviderExternalAsUser", String::class.java, IBinder::class.java,
                     Int::class.javaPrimitiveType,
                 ).invoke(am, authority, null, user)
             }
         }
     }
 
-    // --- mirroring ---
+    private fun appAlive(): Boolean = runCatching {
+        File("/proc/${args.appPid}/cmdline").readBytes().takeWhile { it != 0.toByte() }.toByteArray()
+            .toString(Charsets.UTF_8) == args.packageName
+    }.getOrDefault(false)
 
-    private fun effectiveDensity(width: Int, height: Int, density: Int): Int {
-        if (density > 0) return density.coerceIn(120, 640)
-        val short = minOf(width, height)
-        return if (short > 0) (160.0 * short / 576.0).toInt().coerceIn(120, 640) else 240
-    }
-
-    private fun startLocked(input: Surface?, width: Int, height: Int, density: Int, rotationValue: Int): Int {
-        if (input == null || !input.isValid) { lastError = "surface invalid"; return 3 }
-        releaseLocked()
-        surface = input
-        frameW = width
-        frameH = height
-        frameDensity = effectiveDensity(width, height, density)
-        rotation = rotationValue
-        readLogicalSize()
-        val code = createMirrorDisplay()
-        note("start ${width}x$height dpi=$frameDensity rot=$rotation logical=${logicalW}x$logicalH mode=$mirrorMode -> code=$code ${lastErrorOrOk()}")
-        return code
-    }
-
-    private fun createMirrorDisplay(): Int {
-        val out = surface ?: return 3
-        lastError = ""
-        // Primary path for Android 14-16: VirtualDisplay with AUTO_MIRROR (+ setDisplayIdToMirror(0)).
-        val vdCode = createVirtualDisplayMirror(out)
-        if (vdCode == 0) return 0
-        // Legacy fallback for Android 13 ROMs where SurfaceControl.createDisplay still exists.
-        val scCode = createSurfaceControlMirror(out)
-        if (scCode == 0) return 0
-        return vdCode
-    }
-
-    private fun createVirtualDisplayMirror(out: Surface): Int {
-        val dm = systemContext().getSystemService(DisplayManager::class.java)
-            ?: return 1.also { lastError = "DisplayManager null" }
-        // Android 14+ mirrors through WindowManager content recording: the config must both carry
-        // VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR and name the source display, and DisplayContent only
-        // engages the mirror when window-manager mirroring is enabled. Try the strict combination
-        // first, then the legacy flag-only ones, and keep whichever the ROM accepts.
-        val attempts = listOf(
-            Triple(DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, true, true),
-            Triple(DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, false, true),
-            Triple(
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC or DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                true,
-                true,
-            ),
-            Triple(DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, false, false),
-        )
-        for ((flags, wmMirroring, idToMirror) in attempts) {
-            val tag = "flags=0x${Integer.toHexString(flags)} wmMirror=$wmMirroring idToMirror=$idToMirror"
-            try {
-                val builder = VirtualDisplayConfig.Builder("carlife-mirror", frameW, frameH, frameDensity)
-                    .setSurface(out)
-                    .setFlags(flags)
-                if (idToMirror) {
-                    runCatching {
-                        builder.javaClass.getMethod("setDisplayIdToMirror", Int::class.javaPrimitiveType)
-                            .invoke(builder, Display.DEFAULT_DISPLAY)
-                    }.onFailure { note("setDisplayIdToMirror rejected: ${describe(it)}") }
-                }
-                if (wmMirroring) {
-                    runCatching {
-                        builder.javaClass.getMethod(
-                            "setWindowManagerMirroringEnabled",
-                            Boolean::class.javaPrimitiveType,
-                        ).invoke(builder, true)
-                    }.onFailure { note("setWindowManagerMirroringEnabled rejected: ${describe(it)}") }
-                }
-                val vd = dm.createVirtualDisplay(builder.build())
-                if (vd != null) {
-                    virtualDisplay = vd
-                    mirrorMode = "vd:${vd.display.displayId}($tag)"
-                    lastError = ""
-                    note("virtual display created id=${vd.display.displayId} $tag")
-                    return 0
-                }
-                note("createVirtualDisplay returned null for $tag")
-            } catch (e: Throwable) {
-                lastError = "vd($tag):${describe(e)}"
-                note(lastError)
-            }
-        }
-        return 2
-    }
-
-    private fun createSurfaceControlMirror(out: Surface): Int {
-        return try {
-            val sc = Class.forName("android.view.SurfaceControl")
-            val token = sc.getMethod("createDisplay", String::class.java, Boolean::class.javaPrimitiveType)
-                .invoke(null, "carlife-mirror", false) as IBinder
-            displayToken = token
-            val tx = sc.getMethod("openTransaction").invoke(null)
-            val txClass = tx.javaClass
-            txClass.getMethod("setDisplaySurface", IBinder::class.java, Surface::class.java).invoke(tx, token, out)
-            txClass.getMethod("setDisplayLayerStack", IBinder::class.java, Int::class.javaPrimitiveType).invoke(tx, token, 0)
-            val (pw, ph) = naturalSizeFromLogical()
-            val src = Rect(0, 0, pw, ph)
-            val dst = Rect(0, 0, frameW, frameH)
-            runCatching {
-                txClass.getMethod(
-                    "setDisplayProjection",
-                    IBinder::class.java,
-                    Int::class.javaPrimitiveType,
-                    Rect::class.java,
-                    Rect::class.java,
-                ).invoke(tx, token, surfaceRotationDegrees(), src, dst)
-            }.onFailure { note("setDisplayProjection rejected: ${describe(it)}") }
-            txClass.getMethod("apply").invoke(tx)
-            mirrorMode = "surfacecontrol"
-            lastError = ""
-            0
-        } catch (e: Throwable) {
-            val err = "sc:${describe(e)}"
-            if (lastError.isEmpty()) lastError = err else lastError = "$lastError | $err"
-            displayToken = null
-            1
-        }
-    }
-
-    private fun resizeLocked(width: Int, height: Int, density: Int, rotationValue: Int) {
-        frameW = width
-        frameH = height
-        frameDensity = effectiveDensity(width, height, density)
-        rotation = rotationValue
-        readLogicalSize()
-        val vd = virtualDisplay
-        if (vd != null) {
-            runCatching { vd.resize(width, height, frameDensity) }
-                .onFailure { note("vd resize failed: ${describe(it)}") }
-            note("resize vd ${width}x$height dpi=$frameDensity rot=$rotation logical=${logicalW}x$logicalH")
-            return
-        }
-        if (displayToken != null) {
-            val out = surface ?: return
-            releaseSurfaceControlOnly()
-            createSurfaceControlMirror(out)
-            note("resize sc ${width}x$height rot=$rotation logical=${logicalW}x$logicalH")
-        }
-    }
-
-    private fun releaseLocked() {
-        virtualDisplay?.let { vd ->
-            runCatching { vd.setSurface(null) }
-            runCatching { vd.release() }.onFailure { note("vd release failed: ${describe(it)}") }
-        }
-        virtualDisplay = null
-        releaseSurfaceControlOnly()
-        mirrorMode = "none"
-        surface = null
-    }
-
-    private fun releaseSurfaceControlOnly() {
-        val token = displayToken ?: return
-        displayToken = null
-        runCatching {
-            val sc = Class.forName("android.view.SurfaceControl")
-            val tx = sc.getMethod("openTransaction").invoke(null)
-            runCatching {
-                tx.javaClass.getMethod("setDisplaySurface", IBinder::class.java, Surface::class.java).invoke(tx, token, null)
-            }
-            tx.javaClass.getMethod("apply").invoke(tx)
-            sc.getMethod("destroyDisplay", IBinder::class.java).invoke(null, token)
-        }.onFailure { note("release sc failed: ${describe(it)}") }
-    }
-
-    private fun statusLocked(): String = buildString {
-        val active = virtualDisplay != null || displayToken != null
-        append(if (active) "镜像中($mirrorMode)" else "空闲")
-        append(" ${frameW}x$frameH")
-        append(" rot=$rotation")
-        append(" logical=${logicalW}x$logicalH")
-        append(" touch=$injectedTouch key=$injectedKey")
-        if (lastError.isNotEmpty()) append(" err=$lastError")
-    }
-
-    @Suppress("DEPRECATION")
-    private fun readLogicalSize(): Pair<Int, Int> {
-        runCatching {
-            val dm = systemContext().getSystemService(DisplayManager::class.java)
-            val display = dm.getDisplay(Display.DEFAULT_DISPLAY) ?: return@runCatching
-            val size = Point().also { display.getRealSize(it) }
-            if (size.x > 0 && size.y > 0) {
-                logicalW = size.x
-                logicalH = size.y
-            }
-        }.onFailure { note("logical size unknown: ${describe(it)}") }
-        val w = if (logicalW > 0) logicalW else frameW
-        val h = if (logicalH > 0) logicalH else frameH
-        return w to h
-    }
-
-    private fun naturalSizeFromLogical(): Pair<Int, Int> {
-        val (lw, lh) = readLogicalSize()
-        return if (rotation == DisplayRotationMath.ROTATION_90 || rotation == DisplayRotationMath.ROTATION_270) {
-            lh to lw
-        } else {
-            lw to lh
-        }
-    }
-
-    private fun surfaceRotationDegrees(): Int = when (rotation) {
-        DisplayRotationMath.ROTATION_90 -> 1
-        DisplayRotationMath.ROTATION_180 -> 2
-        DisplayRotationMath.ROTATION_270 -> 3
-        else -> 0
-    }
-
-    // --- input ---
-
-    private fun injectTouchInternal(action: Int, actionIndex: Int, ids: IntArray, xs: FloatArray, ys: FloatArray) {
-        if (virtualDisplay == null && displayToken == null) return
-        if (frameW <= 0 || frameH <= 0) return
-        val count = minOf(ids.size, xs.size, ys.size)
-        if (count <= 0 || count > 10) return
-        // Refresh logical size on DOWN so rotation / wm size settles are picked up immediately.
-        val (lw, lh) = if (action == MotionEvent.ACTION_DOWN || logicalW <= 0 || logicalH <= 0) {
-            readLogicalSize()
-        } else {
-            logicalW to logicalH
-        }
-        if (lw <= 0 || lh <= 0) return
-        val props = Array(count) { i ->
-            MotionEvent.PointerProperties().apply { id = ids[i]; toolType = MotionEvent.TOOL_TYPE_FINGER }
-        }
-        val coords = Array(count) { i ->
-            val (lx, ly) = DisplayRotationMath.toLogicalDisplay(xs[i], ys[i], frameW, frameH, lw, lh)
-            MotionEvent.PointerCoords().apply {
-                x = lx
-                y = ly
-                pressure = if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) 0f else 1f
-                size = 1f
-            }
-        }
-        val masked = action or (if (action == MotionEvent.ACTION_POINTER_DOWN || action == MotionEvent.ACTION_POINTER_UP) {
-            actionIndex shl MotionEvent.ACTION_POINTER_INDEX_SHIFT
-        } else 0)
-        val now = android.os.SystemClock.uptimeMillis()
-        val downTime = if (action == MotionEvent.ACTION_DOWN) now else touchDownTime
-        val event = obtainMotionEvent(downTime, now, masked, count, props, coords)
-        try {
-            if (action == MotionEvent.ACTION_DOWN) touchDownTime = downTime
-            if (injectEvent(event)) injectedTouch++
-        } finally {
-            event.recycle()
-        }
-    }
-
-    private fun obtainMotionEvent(
-        downTime: Long,
-        eventTime: Long,
-        action: Int,
-        count: Int,
-        props: Array<MotionEvent.PointerProperties>,
-        coords: Array<MotionEvent.PointerCoords>,
-    ): MotionEvent {
-        val m15 = motionObtain15 ?: runCatching {
-            MotionEvent::class.java.getMethod(
-                "obtain",
-                Long::class.javaPrimitiveType,
-                Long::class.javaPrimitiveType,
-                Int::class.javaPrimitiveType,
-                Int::class.javaPrimitiveType,
-                Array<MotionEvent.PointerProperties>::class.java,
-                Array<MotionEvent.PointerCoords>::class.java,
-                Int::class.javaPrimitiveType,
-                Int::class.javaPrimitiveType,
-                Float::class.javaPrimitiveType,
-                Float::class.javaPrimitiveType,
-                Int::class.javaPrimitiveType,
-                Int::class.javaPrimitiveType,
-                Int::class.javaPrimitiveType,
-                Int::class.javaPrimitiveType,
-                Int::class.javaPrimitiveType,
-            )
-        }.getOrNull()?.also { motionObtain15 = it }
-        if (m15 != null) {
-            val ev = runCatching {
-                m15.invoke(
-                    null, downTime, eventTime, action, count, props, coords,
-                    0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, Display.DEFAULT_DISPLAY, 0,
-                ) as MotionEvent
-            }.getOrNull()
-            if (ev != null) return ev
-        }
-        @Suppress("DEPRECATION")
-        return MotionEvent.obtain(
-            downTime, eventTime, action, count, props, coords,
-            0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0,
-        )
-    }
-
-    private fun injectKeyInternal(action: Int, keycode: Int) {
-        if (keycode <= 0) return
-        val now = android.os.SystemClock.uptimeMillis()
-        val event = KeyEvent(
-            now, now, action, keycode, 0, 0,
-            KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD,
-        )
-        if (injectEvent(event)) injectedKey++
-    }
-
-    private var touchDownTime = 0L
-    private var motionObtain15: Method? = null
-    private var inputInjector: Any? = null
-    private var injectMethod: Method? = null
-
-    private fun injectEvent(event: android.view.InputEvent): Boolean = runCatching {
-        var target = inputInjector
-        var method = injectMethod
-        if (target == null || method == null) {
-            val obj = runCatching {
-                Class.forName("android.hardware.input.InputManagerGlobal").getMethod("getInstance").invoke(null)
-            }.getOrNull() ?: runCatching {
-                Class.forName("android.hardware.input.InputManager").getMethod("getInstance").invoke(null)
-            }.getOrNull() ?: systemContext().getSystemService("input")
-            checkNotNull(obj) { "InputManager unavailable" }
-            val m = obj.javaClass.getMethod(
-                "injectInputEvent",
-                android.view.InputEvent::class.java,
-                Int::class.javaPrimitiveType,
-            )
-            target = obj
-            method = m
-            inputInjector = obj
-            injectMethod = m
-        }
-        val ok = method.invoke(target, event, 0) as Boolean
-        if (!ok) note("inject rejected: ${event.javaClass.simpleName}")
-        ok
-    }.onFailure { note("inject failed: ${describe(it)}") }.getOrDefault(false)
-
-    // --- plumbing ---
-
-    private fun systemContext(): android.content.Context {
-        val at = Class.forName("android.app.ActivityThread")
-        val thread = at.getMethod("systemMain").invoke(null)
-        return at.getMethod("getSystemContext").invoke(thread) as android.content.Context
-    }
-
-    private fun service(name: String): IBinder = checkNotNull(
-        Class.forName("android.os.ServiceManager")
-            .getMethod("getService", String::class.java)
-            .invoke(null, name) as IBinder?,
-    ) { "service $name not found" }
-
-    private val user: Int get() = Process.myUid() / 100000
-
-    private val uidLabel: String get() = Process.myUid().toString()
-
-    private fun describe(e: Throwable): String {
-        val root = generateSequence(e) { it.cause }.last()
-        val msg = root.message?.take(160) ?: ""
-        return "${root.javaClass.simpleName}$msg"
-    }
-
-    private fun lastErrorOrOk(): String = if (lastError.isEmpty()) "ok" else lastError
-
-    private fun note(text: String) {
-        val line = "MIRRORHOST ${android.os.SystemClock.elapsedRealtime()} $text"
-        println(line)
-        runCatching {
-            val dir = File(LOG_DIR)
-            if (!dir.isDirectory) dir.mkdirs()
-            File(LOG_DIR, "host.log").appendText(line + "\n")
-        }
-    }
-
-    /** Parsed `app_process` arguments. */
-    class Args(val packageName: String, val appPid: Int, val appUid: Int)
 
     companion object {
-        private const val TAG = "carlife-mirror"
-        private const val SHELL_UID = 2000
-        private const val LOG_DIR = "/data/adb/carlife-mirror"
+        private const val SHELL_PACKAGE = "com.android.shell"
+        private const val ROOT_HOST_UID = 2000
+        private const val MIRROR_NAME = "carlife-mirror"
+        /** DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR */
+        private const val FLAG_AUTO_MIRROR = 1 shl 4
 
+
+        @Keep
         @JvmStatic
         fun main(argv: Array<String>) {
-            val parsed = parse(argv)
-            if (parsed == null) {
-                System.err.println("usage: MirrorHostMain --package <id> --pid <pid> [--uid <uid>]")
-                exitProcess(2)
+            try {
+                MirrorHostMain(RootHostPolicy.Args.parse(argv)).run()
+            } catch (e: Throwable) {
+                println("MIRRORHOST 错误: ${e.javaClass.simpleName}: ${e.message}")
+                exitProcess(1)
             }
-            MirrorHostMain(parsed).run()
-        }
-
-        private fun parse(argv: Array<String>): Args? {
-            var pkg: String? = null
-            var pid = -1
-            var uid = -1
-            var i = 0
-            while (i < argv.size) {
-                when (argv[i]) {
-                    "--package" -> pkg = argv.getOrNull(++i)
-                    "--pid" -> pid = argv.getOrNull(++i)?.toIntOrNull() ?: -1
-                    "--uid" -> uid = argv.getOrNull(++i)?.toIntOrNull() ?: -1
-                }
-                i++
-            }
-            val name = pkg ?: return null
-            if (pid <= 1) return null
-            return Args(name, pid, uid)
         }
     }
+}
+/** 取系统服务 binder（ServiceManager 是隐藏类，app_process 里可用）。 */
+private fun systemService(name: String): IBinder = checkNotNull(
+    Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java).invoke(null, name) as IBinder?,
+) { "没有系统服务 $name" }
+/** 反射异常摊平成人能看的一行（嵌套类也要用，所以放文件级）。 */
+private fun Throwable.describe(): String {
+    val cause = (this as? java.lang.reflect.InvocationTargetException)?.targetException ?: this
+    return "${cause.javaClass.simpleName}: ${cause.message}".take(300)
 }

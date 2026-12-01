@@ -15,7 +15,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import com.carlife.mirror.AppLog
+import com.carlife.mirror.protocol.AppLog
 import com.carlife.mirror.link.diag.WLog
 
 /**

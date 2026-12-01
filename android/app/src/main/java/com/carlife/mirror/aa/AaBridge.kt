@@ -1,7 +1,7 @@
 package com.carlife.mirror.aa
 
-import com.carlife.mirror.AnnexB
-import com.carlife.mirror.Hex
+import com.carlife.mirror.protocol.AnnexB
+import com.carlife.mirror.protocol.Hex
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService

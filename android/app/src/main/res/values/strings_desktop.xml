@@ -1,0 +1,142 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- BridgeService, режим Headswap Desktop -->
+    <string name="desk_notif_title" translatable="false">Headswap Desktop</string>
+    <string name="desk_not_activated">Headswap Desktop is not activated: open Settings > Mode and tap Activate</string>
+    <string name="desk_activating_root">Auto-activating Headswap Desktop via Root…</string>
+    <string name="desk_connecting">Starting the desktop…</string>
+    <string name="desk_waiting_frame">Desktop: waiting for a frame…</string>
+    <string name="desk_disconnected">The desktop disconnected. Stop and connect again.</string>
+    <string name="desk_recovering">Restoring the desktop (%1$d/2)…</string>
+    <string name="desk_recovery_stopped">Restore stopped. Check USB, desktop access and unlock the phone</string>
+    <string name="desk_recovery_screen_busy">The previous screen is not released yet; automatic restore cancelled</string>
+    <!-- заглушка моста на ГУ (DelegatedDexConnector, AaBridgeCore в режиме AA) -->
+    <string name="desk_ph_starting">Starting the desktop…</string>
+    <string name="desk_ph_ready">Desktop %1$d×%2$d is ready, waiting for video…</string>
+    <string name="desk_ph_wait_usb">Waiting for USB CarLife to reconnect…</string>
+    <string name="desk_ph_stopped">Desktop stopped</string>
+    <!-- ошибки рабочего стола: на заглушке ГУ и в статусе на телефоне (DelegatedDexConnector) -->
+    <string name="desk_err_open_service">Could not open the desktop service: %1$s</string>
+    <string name="desk_err_service_null">The desktop service is unavailable. Activate access from a computer</string>
+    <string name="desk_err_prepare">Could not prepare the desktop</string>
+    <string name="desk_err_bind">Android did not start the desktop service</string>
+    <string name="desk_err_access">Access from a computer is unavailable</string>
+    <string name="desk_err_access_ended">Access ended. Connect the phone to a computer to activate again</string>
+    <string name="desk_err_no_first_frame">The desktop did not send the first frame in 30 seconds</string>
+    <string name="desk_err_generic">Desktop error</string>
+    <string name="desk_err_service_timeout">The desktop service did not respond in 12 seconds</string>
+    <string name="desk_err_stopped">Connection stopped</string>
+    <string name="desk_err_service_unavailable">The desktop service is unavailable</string>
+    <string name="desk_err_need_android_desktop">Access from a computer needs the Android Desktop mode</string>
+    <string name="desk_err_version">The desktop service version does not match the app</string>
+    <string name="desk_err_display">Could not create a separate screen</string>
+    <string name="desk_err_session_ended">Session ended</string>
+    <string name="desk_err_screen">Screen creation error</string>
+    <string name="desk_err_close_unconfirmed">The service did not confirm closing the screen. Quit HeadSwap before connecting again</string>
+    <string name="desk_err_input">Could not pass control to the desktop: %1$s</string>
+    <string name="desk_err_input_queue">The control queue is full. Connect again</string>
+    <string name="desk_err_service_died">The desktop service ended; access from a computer is kept</string>
+    <string name="desk_err_activate">Activate access from a computer</string>
+
+    <!-- Activation from the phone itself (wireless debugging), Settings - Mode -->
+    <string name="pa_title">Activate Headswap</string>
+    <string name="pa_step_1">Open “Developer options” → “Wireless debugging” and turn it on.</string>
+    <string name="pa_step_2">Tap “Pair device with pairing code”.</string>
+    <string name="pa_step_3">Type the code into the Headswap notification.</string>
+    <string name="pa_step_paired">Tap “Activate”. The phone is already paired, no code needed.</string>
+    <string name="pa_hint">Repeat the activation after the phone reboots.</string>
+    <string name="pa_button">Activate</string>
+    <string name="pa_button_again">Activate again</string>
+    <string name="pa_cancel">Cancel</string>
+    <string name="pa_manual_toggle">Enter the port and code by hand</string>
+    <string name="pa_manual_hint">Port and code from the pairing dialog. Once paired, the debugging port is enough.</string>
+    <string name="pa_field_pair_port">Pairing port</string>
+    <string name="pa_field_code">Six-digit code</string>
+    <string name="pa_field_connect_port">Wireless debugging port</string>
+    <string name="pa_manual_go">Activate with these values</string>
+    <string name="pa_forget">Pair again</string>
+    <string name="pa_forget_done">Pairing forgotten. Next time Headswap asks for a new code.</string>
+    <string name="pa_need_notif">Allow Headswap notifications: the pairing code is typed into one. Or enter the port and code by hand.</string>
+    <string name="pa_need_wifi_debug">Turn on Wireless debugging in Developer options (any Wi-Fi network works, no internet needed), then tap Activate again.</string>
+    <string name="pa_field_bad_port">Port: 1 to 65535</string>
+    <string name="pa_field_bad_code">Six digits</string>
+
+    <string name="pa_s_searching">Looking for wireless debugging…</string>
+    <string name="pa_s_wait_code">Waiting for the pairing code: type it into the Headswap notification.</string>
+    <string name="pa_s_pairing">Pairing…</string>
+    <string name="pa_s_connecting">Connecting to wireless debugging…</string>
+    <string name="pa_s_starting">Turning the desktop on. Headswap may restart.</string>
+    <string name="pa_s_pending">Waiting for the restarted Headswap to confirm access…</string>
+    <string name="pa_s_failed">Not activated: %1$s</string>
+    <string name="pa_s_expired">Activation did not finish. Open Settings > Mode and tap Activate again.</string>
+    <string name="pa_s_expired_why">Activation did not finish: %1$s</string>
+
+    <!-- Root activation (su) instead of wireless debugging -->
+    <string name="pa_root_toggle">Activate through Root (su)</string>
+    <string name="pa_root_summary">No wireless debugging, no pairing code, no adb. Needs Magisk, KernelSU or APatch. The su manager asks once; after that Headswap restarts its shell host itself when the car connects.</string>
+    <string name="pa_root_hint">Repeat once after a phone reboot (one tap; su stays granted). No developer options or Wi-Fi needed.</string>
+    <string name="pa_root_check">Test Root (su)</string>
+    <string name="pa_root_check_ok">Root available (uid=0). Tap Activate to grant desktop access.</string>
+    <string name="pa_s_root">Checking Root access…</string>
+    <string name="pa_err_no_root">Root is not available: allow Headswap in the su manager (Magisk / KernelSU / APatch), or turn this switch off and use wireless debugging.</string>
+    <string name="pa_verify_title">Live activation status</string>
+    <string name="pa_verify_active">Status: active (%1$s)</string>
+    <string name="pa_verify_inactive">Status: not activated (%1$s)</string>
+    <string name="pa_verify_mode_root">Root (su)</string>
+    <string name="pa_verify_mode_adb">Wireless debugging / ADB</string>
+    <string name="pa_verify_perms">Desktop permissions: %1$d/%2$d · Car audio capture: %3$s · Unlocked display: %4$s</string>
+    <string name="pa_verify_host_vdm">VDM display host: %1$s</string>
+    <string name="pa_verify_host_uinput">uinput screen-off touch host: %1$s</string>
+    <string name="pa_verify_yes">granted</string>
+    <string name="pa_verify_no">not granted</string>
+    <string name="pa_verify_connected">connected</string>
+    <string name="pa_verify_disconnected">not connected</string>
+    <string name="bm_act_on_root">Activated (Root)</string>
+    <string name="pa_keepalive_toggle">Background keepalive</string>
+    <string name="pa_keepalive_summary">Runs a silent foreground service and applies Root Doze/AppOps exemptions so desktop access survives screen-off and app switching.</string>
+    <string name="pa_keepalive_state_running">Keepalive service: active · Battery exemption: %1$s</string>
+    <string name="pa_keepalive_state_stopped">Keepalive service: off · Battery exemption: %1$s</string>
+    <string name="pa_keepalive_battery_btn">Allow unrestricted battery</string>
+    <string name="pa_keepalive_notif_channel">Background keepalive</string>
+    <string name="pa_keepalive_notif_title">Headswap Keepalive</string>
+    <string name="pa_keepalive_notif_ready_ksu">Desktop active · KernelSU/Magisk watchdog running</string>
+    <string name="pa_keepalive_notif_ready">Desktop active · Waiting for head unit</string>
+    <string name="pa_keepalive_notif_wait_root">Keeping process alive · Waiting for Root activation</string>
+    <string name="pa_keepalive_notif_idle">Background keepalive active</string>
+    <string name="pa_keepalive_notif_stop">Turn off</string>
+    <string name="pa_verify_ksu">KernelSU / Magisk module: %1$s</string>
+    <string name="pa_verify_ksu_active">active</string>
+    <string name="pa_verify_ksu_inactive">not detected</string>
+    <string name="pa_notif_channel_progress">Activation from the phone</string>
+    <string name="pa_notif_channel_code">Pairing code</string>
+    <string name="pa_notif_title">Headswap Desktop activation</string>
+    <string name="pa_notif_cancel">Cancel</string>
+    <string name="pa_notif_code_title">Enter the pairing code</string>
+    <string name="pa_notif_code_text">In Wireless debugging tap “Pair device with pairing code”, then type the six digits here.</string>
+    <string name="pa_notif_code_error">%1$s Type the code again.</string>
+    <string name="pa_notif_code_label">Six-digit code</string>
+    <string name="pa_notif_reply">Enter code</string>
+    <string name="pa_notif_done">Headswap Desktop is activated</string>
+
+    <string name="pa_err_no_wifi">No Wi-Fi. Wireless debugging works only over Wi-Fi: connect to a network and try again.</string>
+    <string name="pa_err_port">The port must be a number from 1 to 65535.</string>
+    <string name="pa_err_code">The code is six digits from the system pairing dialog.</string>
+    <string name="pa_err_no_pair_port">The pairing dialog is not found. Keep “Pair device with pairing code” open while you type the code. On Android 17 allow local network access for Headswap, or enter the port by hand.</string>
+    <string name="pa_err_no_connect_port">Wireless debugging is off or not found. Turn on “Wireless debugging” in Developer options (Wi-Fi must be on), or enter the port by hand.</string>
+    <string name="pa_err_refused">The port is closed: wireless debugging is off or the port has changed. Check the Wireless debugging screen.</string>
+    <string name="pa_err_timeout">No answer in time. Check Wi-Fi and that wireless debugging is on.</string>
+    <string name="pa_err_permission">Android blocked the network connection. Allow Headswap access to the local network and try again.</string>
+    <string name="pa_err_pair_rejected">The code is wrong or the pairing dialog was closed. Open it again and use the new code.</string>
+    <string name="pa_err_not_paired">The phone does not know this device any more. Pair again with a new code.</string>
+    <string name="pa_err_tls">The secure connection was refused. Check wireless debugging and pair again if needed.</string>
+    <string name="pa_err_tls_provider">The system TLS component failed. Save the log and report it.</string>
+    <string name="pa_err_closed">The phone closed the connection. Check the port on the Wireless debugging screen.</string>
+    <string name="pa_err_identity">The saved ADB key cannot be read. Pair again.</string>
+    <string name="pa_err_shell">Wireless debugging did not give shell access. Check the list of paired devices.</string>
+    <string name="pa_err_package">The installed Headswap changed. Open the app again and retry.</string>
+    <string name="pa_err_unsupported">This firmware cannot start the activation from the phone.</string>
+    <string name="pa_err_dispatch">The launch was not confirmed. Open Settings > Mode and tap Activate again.</string>
+    <string name="pa_err_io">Communication with wireless debugging failed. Save the log and retry.</string>
+    <string name="pa_err_internal">Internal error while preparing the connection. Save the log and retry.</string>
+    <string name="pa_need_usb_debug">On Android 17 also turn on USB debugging in Developer options (keep Wireless debugging on): without it the car screen can go dark together with the phone. Then tap Activate again.</string>
+</resources>

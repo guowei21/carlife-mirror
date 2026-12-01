@@ -2,13 +2,13 @@ package com.carlife.mirror.link
 
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
-import com.carlife.mirror.AppLog
-import com.carlife.mirror.Ch
-import com.carlife.mirror.FrameParser
-import com.carlife.mirror.Hex
-import com.carlife.mirror.InnerAssembler
-import com.carlife.mirror.ProtocolDesync
-import com.carlife.mirror.Wire
+import com.carlife.mirror.protocol.AppLog
+import com.carlife.mirror.protocol.Ch
+import com.carlife.mirror.protocol.FrameParser
+import com.carlife.mirror.protocol.Hex
+import com.carlife.mirror.protocol.InnerAssembler
+import com.carlife.mirror.protocol.ProtocolDesync
+import com.carlife.mirror.protocol.Wire
 import com.carlife.mirror.aa.DrainMeter
 import java.io.FileInputStream
 import java.io.FileOutputStream

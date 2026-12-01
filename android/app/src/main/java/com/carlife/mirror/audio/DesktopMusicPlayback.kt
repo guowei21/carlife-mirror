@@ -13,8 +13,9 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import com.carlife.mirror.AppLog
+import com.carlife.mirror.protocol.AppLog
 import com.carlife.mirror.aa.BridgeHost
+import com.carlife.mirror.root.DelegatedDesktopAccess
 
 /** Main-process memory survives USB service grace. No track names, URIs or PCM are logged/saved. */
 internal object DesktopMusicPlayback {
@@ -216,7 +217,7 @@ internal object DesktopMusicPlayback {
         }, state.position)
     }
 
-    private fun allowed(context: Context): Boolean = AudioAccess.isReady(context)
+    private fun allowed(context: Context): Boolean = DelegatedDesktopAccess.isReady(context)
     private fun releaseObserver() {
         val old = watched; val listener = callback
         watched = null; callback = null

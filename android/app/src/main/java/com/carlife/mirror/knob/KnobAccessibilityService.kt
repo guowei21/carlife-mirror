@@ -1,276 +1,214 @@
 package com.carlife.mirror.knob
 
 import android.accessibilityservice.AccessibilityService
-import android.content.Context
-import android.content.Intent
-import android.graphics.Color
-import android.graphics.PixelFormat
+import android.graphics.Point
 import android.graphics.Rect
-import android.graphics.drawable.ShapeDrawable
-import android.graphics.drawable.shapes.RoundRectShape
+import android.hardware.display.DisplayManager
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.view.Gravity
-import android.view.View
-import android.view.WindowManager
+import android.view.Display
+import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
-import com.carlife.mirror.AppLog
-import com.carlife.mirror.CarLifeStateWire
-import com.carlife.mirror.ui.MirrorPrefs
+import com.carlife.mirror.mirror.MirrorHostLink
+import com.carlife.mirror.protocol.AppLog
+import com.carlife.mirror.root.MirrorPrefs
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
- * Hardware wheel focus ring over any launcher.
+ * 旋钮焦点框（方案 §3.3.D）：车机旋钮/四向/OK 驱动的无障碍焦点高亮。
  *
- * The previous generation only worked with its own Compose launcher, because the ring was drawn by
- * Compose focus. Here the ring is a real overlay driven by the accessibility tree: every visible
- * clickable node becomes a target, the wheel walks them in reading order, the D-pad tilts jump
- * geometrically, and OK clicks the node - falling back to a root-injected tap for apps whose custom
- * widgets ignore `performAction`.
+ * 由 ksu 模块或激活流程静默开启（`enabled_accessibility_services` 追加本服务，不覆盖别的服务）。
+ * 焦点来源是 `rootInActiveWindow` 的可交互叶子节点；OK 优先 `ACTION_CLICK`，节点不响应
+ * （地图自绘控件常见）就回退到该节点中心打一次 uinput 触摸。
  *
- * The overlay uses the service's own `TYPE_ACCESSIBILITY_OVERLAY` window, so no "draw over other apps"
- * permission is ever requested.
+ * 没有事件监听需求（不关心界面变化），只保留最小能力：`canRetrieveWindowContent`。
  */
 class KnobAccessibilityService : AccessibilityService() {
-
     private val main = Handler(Looper.getMainLooper())
-    private lateinit var prefs: MirrorPrefs
-
-    private var overlay: View? = null
-    private var overlayParams: WindowManager.LayoutParams? = null
-    private var overlayAttached = false
-
-    /** Targets in the order the wheel walks them (reading order with a row tolerance). */
-    private val targets = ArrayList<KnobFocusNav.Rect>()
-    private var nodes = ArrayList<AccessibilityNodeInfo>()
-    private var current: KnobFocusNav.Rect? = null
-    private var visible = false
-    private var lastMoveMs = 0L
-
-    /** Injected by the input path so the ring can fall back to a real tap. */
-    @Volatile
-    var tapInjector: ((x: Int, y: Int) -> Unit)? = null
-
-    private val hideTick = object : Runnable {
-        override fun run() {
-            if (!visible) return
-            if (SystemClock.uptimeMillis() - lastMoveMs >= prefs.knobHideSeconds * 1000L) hide()
-            else main.postDelayed(this, 1000)
-        }
-    }
+    private var overlay: KnobFocusOverlay? = null
+    private var nodes: List<Pair<AccessibilityNodeInfo, KnobFocusNav.Node>> = emptyList()
+    private var focus = -1
+    private var lastActionAt = 0L
+    private val hide = Runnable { dismiss() }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        prefs = MirrorPrefs(this)
-        CarLifeStateWire.knobStatus = "已启用"
-        AppLog.i("KNOB service connected")
         instance = this
+        runCatching { overlay = KnobFocusOverlay(this) }
+        AppLog.i("KNOB 无障碍服务已连接", true)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (!visible) return
-        when (event?.eventType) {
-            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> refreshTargets()
+        val type = event?.eventType ?: return
+        // 刚显示或刚移除 CarLifeKnobOverlay 窗口时系统会发一次同包 TYPE_WINDOW_STATE_CHANGED，不能把自己收掉
+        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            event.packageName == packageName &&
+            SystemClock.elapsedRealtime() - lastActionAt < 400L
+        ) {
+            return
+        }
+        // 任何真实触摸/点击/跨窗口切换都收起焦点框：用户上手了，框就该让路。
+        when (type) {
+            AccessibilityEvent.TYPE_VIEW_CLICKED,
+            AccessibilityEvent.TYPE_VIEW_SCROLLED,
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
+                if (focus >= 0) AppLog.i("KNOB 事件收起 type=$type pkg=${event.packageName}", false)
+                dismiss()
+            }
+            else -> {}
         }
     }
 
-    override fun onInterrupt() = hide()
-
-    override fun onUnbind(intent: Intent?): Boolean {
-        hide()
-        instance = null
-        CarLifeStateWire.knobStatus = "未启用"
-        return super.onUnbind(intent)
-    }
+    override fun onInterrupt() {}
 
     override fun onDestroy() {
-        hide()
-        instance = null
+        dismiss()
+        if (instance === this) instance = null
+        AppLog.i("KNOB 无障碍服务断开", false)
         super.onDestroy()
     }
 
-    // --- public API (safe from any thread; hops to the main thread) ---
+    // --- 由 CarKeyRouter / 连接器调用（主线程） ---
 
-    private fun ensureOnMain(block: () -> Boolean): Boolean {
-        if (Looper.myLooper() == Looper.getMainLooper()) return block()
-        var result = false
-        val latch = java.util.concurrent.CountDownLatch(1)
-        main.post { result = block(); latch.countDown() }
-        runCatching { latch.await(500, java.util.concurrent.TimeUnit.MILLISECONDS) }
-        return result
-    }
-
-    /** Wheel step: +1 clockwise, -1 counter-clockwise. True when the ring consumed it. */
-    fun rotate(delta: Int): Boolean = ensureOnMain {
-        if (!prefs.knobRing) return@ensureOnMain false
-        if (!visible) { reveal(); return@ensureOnMain true }
-        val dir = if (delta > 0) KnobFocusNav.Direction.NEXT else KnobFocusNav.Direction.PREVIOUS
-        val next = KnobFocusNav.move(targets, current, dir) ?: return@ensureOnMain false
-        current = next
-        draw(next)
-        true
-    }
-
-    /** D-pad tilt. True when the ring consumed it. */
-    fun tilt(direction: KnobFocusNav.Direction): Boolean = ensureOnMain {
-        if (!prefs.knobRing) return@ensureOnMain false
-        if (!visible) { reveal(); return@ensureOnMain true }
-        val from = current ?: targets.firstOrNull() ?: return@ensureOnMain false
-        val next = KnobFocusNav.move(targets, from, direction) ?: return@ensureOnMain false
-        current = next
-        draw(next)
-        true
-    }
-
-    /** OK press: click the highlighted node, or reveal the ring if it is hidden. */
-    fun press(): Boolean = ensureOnMain {
-        if (!prefs.knobRing) return@ensureOnMain false
-        if (!visible) { reveal(); return@ensureOnMain true }
-        val rect = current ?: return@ensureOnMain false
-        val node = nodeAt(rect)
-        val clicked = node?.let { n -> runCatching { n.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false) } ?: false
-        if (!clicked) tapInjector?.invoke(rect.cx, rect.cy)
-        AppLog.i("KNOB OK on ${node?.className ?: "rect"} clicked=$clicked", false)
-        hide()
-        true
-    }
-
-    /** A physical touch on the head unit screen hides the ring. */
-    fun onUserTouch() = ensureOnMain { if (visible) hide(); true }
-
-    // --- internals (main thread only) ---
-
-    private fun reveal() {
-        if (!refreshTargets()) return
-        current = KnobFocusNav.move(targets, null, KnobFocusNav.Direction.NEXT) ?: return
-        visible = true
-        draw(current!!)
-        main.removeCallbacks(hideTick)
-        main.postDelayed(hideTick, 1000)
-        AppLog.i("KNOB ring shown: ${targets.size} targets", false)
-    }
-
-    /** AccessibilityService has no `windowManager` property (that is Activity-only); fetch it once. */
-    private val wm: WindowManager by lazy { getSystemService(WindowManager::class.java) }
-
-    private fun hide() {
-        visible = false
-        main.removeCallbacks(hideTick)
-        if (overlayAttached) {
-            overlay?.let { runCatching { wm.removeView(it) } }
-            overlayAttached = false
+    /** 旋转一步；返回 true 表示焦点框接管了这次旋转。可从任意线程调用，内部切主线程操作叠加层。 */
+    fun rotate(delta: Int): Boolean = onMainSync(false) {
+        if (!collect()) return@onMainSync false
+        focus = if (focus < 0) {
+            if (delta >= 0) 0 else nodes.size - 1
+        } else {
+            KnobFocusNav.next(nodes.size, focus, delta)
         }
-        overlay = null
-        overlayParams = null
-        targets.clear()
-        nodes.forEach { runCatching { it.recycle() } }
-        nodes.clear()
-        current = null
+        paint()
+        true
     }
 
-    /** Re-read the active window. False when there is nothing to focus. */
-    private fun refreshTargets(): Boolean {
-        targets.clear()
-        nodes.forEach { runCatching { it.recycle() } }
-        nodes = ArrayList()
-        val root = rootInActiveWindow ?: return false
-        collect(root, 0)
-        // Reading order (row tolerance, then left to right) is the order the wheel walks. Do not re-sort
-        // afterwards: a plain cy/cx sort would break the row tolerance KnobFocusNav just applied.
-        val ordered = KnobFocusNav.order(targets)
-        targets.clear()
-        targets.addAll(ordered)
-        if (current != null && targets.none { it.sameAs(current!!) }) current = null
-        return targets.isNotEmpty()
+    /** 四向拨杆；dx/dy 取 -1/0/1。 */
+    fun move(dx: Int, dy: Int): Boolean = onMainSync(false) {
+        if (!collect()) return@onMainSync false
+        val to = if (focus < 0) 0 else KnobFocusNav.direction(nodes.map { it.second }, focus, dx, dy)
+        if (to < 0) return@onMainSync true
+        focus = to
+        paint()
+        true
     }
 
-    private fun collect(node: AccessibilityNodeInfo, depth: Int) {
-        if (depth > 40) return
-        if (node.isVisibleToUser && (node.isClickable || node.isFocusable)) {
+    /** OK：先无障碍点击，不行就按当前主屏逻辑坐标通过宿主 uinput 打点。 */
+    fun ok(): Boolean = onMainSync(false) {
+        if (!collect() || focus !in nodes.indices) return@onMainSync false
+        val (node, rect) = nodes[focus]
+        lastActionAt = SystemClock.elapsedRealtime()
+        val clicked = runCatching { node.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false)
+        if (!clicked) {
+            val (sw, sh) = logicalScreenSize()
+            AppLog.i("KNOB 节点不响应 ACTION_CLICK，回退逻辑打点 ${rect.cx},${rect.cy} (${sw}x$sh)", false)
+            if (sw > 1 && sh > 1) {
+                MirrorHostLink.injectLogicalTap(rect.cx.toFloat(), rect.cy.toFloat(), sw, sh)
+            }
+        }
+        dismiss()
+        true
+    }
+
+    /** 返回键：收起焦点框并向系统发送返回键。 */
+    fun back(): Boolean {
+        dismissAsync()
+        return runCatching { MirrorHostLink.sendKey(KeyEvent.KEYCODE_BACK) }.getOrDefault(false)
+    }
+
+    /** 非主线程安全收起焦点框（触摸按下时调用）。 */
+    fun dismissAsync() {
+        if (Looper.myLooper() == Looper.getMainLooper()) dismiss() else main.post { dismiss() }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun logicalScreenSize(): Pair<Int, Int> = runCatching {
+        val d = getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY) ?: return@runCatching 0 to 0
+        val pt = Point()
+        d.getRealSize(pt)
+        pt.x to pt.y
+    }.getOrDefault(0 to 0)
+
+    private inline fun <T> onMainSync(default: T, crossinline block: () -> T): T {
+        if (Looper.myLooper() == Looper.getMainLooper()) return runCatching { block() }.getOrDefault(default)
+        val latch = CountDownLatch(1)
+        var out: T = default
+        if (!main.post {
+                out = runCatching { block() }.getOrDefault(default)
+                latch.countDown()
+            }
+        ) {
+            return default
+        }
+        latch.await(500, TimeUnit.MILLISECONDS)
+        return out
+    }
+    private fun collect(): Boolean {
+        val root = runCatching { rootInActiveWindow }.getOrNull() ?: return false
+        val found = ArrayList<Pair<AccessibilityNodeInfo, KnobFocusNav.Node>>()
+        walk(root, found, 0)
+        if (found.isEmpty()) {
+            dismiss()
+            return false
+        }
+        // 保持原有焦点：节点数或位置变了就重新按序找最近的一个
+        val ordered = found.sortedWith(compareBy({ it.second.top / KnobFocusNav.ROW_BAND_PX }, { it.second.left }))
+        if (ordered.size != nodes.size) focus = -1
+        nodes = ordered
+        if (focus >= nodes.size) focus = -1
+        return true
+    }
+
+    private fun walk(node: AccessibilityNodeInfo?, out: MutableList<Pair<AccessibilityNodeInfo, KnobFocusNav.Node>>, depth: Int) {
+        if (node == null || depth > 24 || out.size >= MAX_NODES) return
+        val leafOrButton = node.isClickable || (node.isFocusable && node.childCount == 0)
+        var addedToggleRow = false
+        if (node.isVisibleToUser && !node.isScrollable && leafOrButton) {
             val r = Rect()
             node.getBoundsInScreen(r)
-            val rect = KnobFocusNav.Rect(r.left, r.top, r.right, r.bottom)
-            if (KnobFocusNav.usable(rect)) {
-                targets += rect
-                nodes += AccessibilityNodeInfo.obtain(node)
+            if (r.width() > 8 && r.height() > 8) {
+                out += node to KnobFocusNav.Node(r.left, r.top, r.right, r.bottom)
+                addedToggleRow = node.isClickable && hasCheckableChild(node)
             }
         }
+        if (!addedToggleRow) {
+            for (i in 0 until node.childCount) walk(node.getChild(i), out, depth + 1)
+        }
+    }
+
+    private fun hasCheckableChild(node: AccessibilityNodeInfo): Boolean {
         for (i in 0 until node.childCount) {
-            val child = node.getChild(i) ?: continue
-            collect(child, depth + 1)
+            if (node.getChild(i)?.isCheckable == true) return true
         }
+        return false
     }
 
-    private fun nodeAt(rect: KnobFocusNav.Rect): AccessibilityNodeInfo? {
-        val r = Rect()
-        for (n in nodes) {
-            n.getBoundsInScreen(r)
-            if (r.left == rect.left && r.top == rect.top && r.right == rect.right && r.bottom == rect.bottom) return n
-        }
-        return null
+    private fun paint() {
+        if (focus !in nodes.indices) return
+        val rect = nodes[focus].second
+        val bounds = Rect(rect.left, rect.top, rect.right, rect.bottom)
+        AppLog.i("KNOB 焦点 #$focus/${nodes.size} ${bounds.flattenToString()}", false)
+        overlay?.show(bounds)
+        lastActionAt = SystemClock.elapsedRealtime()
+        main.removeCallbacks(hide)
+        main.postDelayed(hide, MirrorPrefs(this).knobHideMs.toLong())
     }
-
-    private fun draw(rect: KnobFocusNav.Rect) {
-        lastMoveMs = SystemClock.uptimeMillis()
-        val v = overlay ?: createOverlay().also { overlay = it }
-        val p = overlayParams ?: createParams().also { overlayParams = it }
-        p.x = rect.left
-        p.y = rect.top
-        p.width = rect.width
-        p.height = rect.height
-        if (!overlayAttached) {
-            runCatching { wm.addView(v, p) }
-                .onSuccess { overlayAttached = true }
-                .onFailure { AppLog.i("KNOB overlay add failed: ${it.javaClass.simpleName}") }
-        } else {
-            runCatching { wm.updateViewLayout(v, p) }
-        }
-    }
-
-    private fun createOverlay(): View {
-        val shape = RoundRectShape(FloatArray(8) { 24f }, null, null)
-        val drawable = ShapeDrawable(shape).apply {
-            // Paint has no separate stroke colour: with style = STROKE the outline is drawn in `color`.
-            paint.apply {
-                style = android.graphics.Paint.Style.STROKE
-                strokeWidth = 6f
-                color = Color.parseColor("#FF7FD1AE")
-                isAntiAlias = true
-            }
-        }
-        return View(this).apply { background = drawable }
-    }
-
-    private fun createParams(): WindowManager.LayoutParams = WindowManager.LayoutParams(
-        0, 0,
-        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-        PixelFormat.TRANSLUCENT,
-    ).apply {
-        gravity = Gravity.TOP or Gravity.START
+    fun dismiss() {
+        main.removeCallbacks(hide)
+        focus = -1
+        overlay?.hide()
     }
 
     companion object {
+        private const val MAX_NODES = 200
+
+        /** 只在这个服务连着时接管旋转/拨杆；否则走方向键。 */
         @Volatile
         var instance: KnobAccessibilityService? = null
             private set
 
-        fun rotate(delta: Int): Boolean = instance?.rotate(delta) ?: false
-        fun tilt(direction: KnobFocusNav.Direction): Boolean = instance?.tilt(direction) ?: false
-        fun press(): Boolean = instance?.press() ?: false
-        fun userTouch() { instance?.onUserTouch() }
-
-        /** True when the service is enabled in Settings (bound or not). */
-        fun enabled(context: Context): Boolean {
-            val expected = "${context.packageName}/com.carlife.mirror.knob.KnobAccessibilityService"
-            val enabled = android.provider.Settings.Secure.getString(
-                context.contentResolver,
-                android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
-            ).orEmpty()
-            return enabled.split(':').any { it.equals(expected, ignoreCase = true) }
-        }
+        fun connected(): Boolean = instance != null
     }
 }

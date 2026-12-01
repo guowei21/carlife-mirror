@@ -2,25 +2,32 @@
 MODDIR="${0%/*}"
 . "$MODDIR/common.sh"
 
-pkg="$(find_pkg || true)"
-if [ -z "$pkg" ]; then
-  echo "! com.carlife.mirror is not installed."
+escape_cgroup
+
+PKG="$(find_pkg || true)"
+if [ -z "$PKG" ]; then
+  echo "! CarLife Mirror (com.carlife.mirror) is not installed."
   exit 1
 fi
 
-echo "- Package: $pkg"
-apply_no_sleep
-apply_keepalive_pkg "$pkg"
-enable_knob_service "$pkg"
+echo "- Package: $PKG"
+apply_keepalive_pkg "$PKG"
+apply_stay_awake "$PKG"
+enable_accessibility "$PKG"
+st="$(query_status "$PKG" || true)"
 
-pid="$(first_pid "$pkg")"
-if [ -n "$pid" ]; then
-  echo "- Process: pid=$pid"
-else
-  echo "- Process: not running, starting"
-  am start-foreground-service -n "$pkg/com.carlife.mirror.BridgeService" >/dev/null 2>&1 || true
+if status_is_ready "$st"; then
+  echo "- Status: READY"
+  echo "- $st"
+  exit 0
 fi
 
-echo "- No-sleep, keepalive and wheel focus ring applied."
-echo "- Log: $LOG_FILE"
-exit 0
+echo "- Not ready, activating..."
+if activate_once "$PKG"; then
+  echo "- Activation OK"
+  echo "- $(query_status "$PKG" || true)"
+  exit 0
+fi
+echo "! Activation failed. Last lines:"
+tail -n 10 "$LAUNCHER_LOG" 2>/dev/null || true
+exit 1
